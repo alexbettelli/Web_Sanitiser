@@ -1,4 +1,4 @@
-Ouse sanitiser_core::{config::Policy, sanitise, SanitiseError};
+use sanitiser_core::{config::Policy, sanitise, SanitiseError};
 
 #[test]
 fn sanitises_html_and_reports_each_applied_rule() {

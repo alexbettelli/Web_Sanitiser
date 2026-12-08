@@ -518,6 +518,11 @@ URL validi, righe vuote e commenti viene interpretato come lista di URL
 indipendentemente dall'estensione. I file non UTF-8 ricadono invece su
 `Input::File`: per un file HTML sarà il motore a restituire `InvalidUtf8`.
 
+Il riconoscimento delle liste legge una riga alla volta e si ferma alla prima
+riga incompatibile con una lista di URL. Questa soluzione riduce le letture
+per gli HTML su più righe; un HTML minificato su una sola riga viene ancora
+letto interamente durante il riconoscimento e poi riletto per l'elaborazione.
+
 Non sono ancora presenti `--config`, `--output` o `--fetch`. Il percorso
 attuale e quello previsto per la configurazione sono:
 
@@ -531,7 +536,8 @@ identifica gli script da autorizzare. Passare il TOML come semplice argomento
 posizionale oggi non lo carica come policy.
 
 I test delle funzioni si trovano nei blocchi `#[cfg(test)]` di
-`src/parser/html.rs`, `src/config.rs` e `src/sanitizer/html.rs`; quelli della
+`src/parser/html.rs`, `src/config.rs`, `src/input/source.rs` e
+`src/sanitizer/html.rs`; quelli della
 pipeline pubblica si trovano in `tests/pipeline.rs`. I test del comando
 sono in [sanitiser-cli/tests/cli.rs](../sanitiser-cli/tests/cli.rs).
 Dalla directory `web_sanitiser` si possono eseguire con
