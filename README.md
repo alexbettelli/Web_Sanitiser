@@ -7,8 +7,8 @@ Il sanitiser è uno strumento difensivo che riceve contenuti web potenzialmente 
 
 Il progetto deve essere fornito in due forme:
 
-- una **CLI (Command-Line Interface)** utilizzabile dal terminale;
-- una **libreria Rust (crate)** riutilizzabile da altri programmi.
+- ✅ una **CLI (Command-Line Interface)** utilizzabile dal terminale;
+- ✅ una **libreria Rust (crate)** riutilizzabile da altri programmi.
 
 La distinzione fondamentale è:
 
@@ -193,10 +193,10 @@ Esempio concettuale:
 
 Per ogni azione devono essere disponibili almeno:
 
-- regola applicata;
-- posizione nel documento;
-- frammento originale;
-- sostituzione effettuata.
+- ✅ regola applicata;
+- ✅ posizione nel documento;
+- ✅ frammento originale;
+- ✅ sostituzione effettuata.
 
 Questo permette di ricostruire esattamente cosa ha fatto il sanitiser.
 
@@ -383,7 +383,7 @@ max_bytes = 100000000
 
 La CLI deve supportare:
 
-### Batch mode
+### ✅ Batch mode
 
 ```bash
 web-sanitizer file1.html file2.html file3.html
@@ -465,7 +465,7 @@ La decomposizione consigliata è:
 
 ---
 
-# 10. Separazione CLI / library
+# 10. ✅ Separazione CLI / library
 
 Questa è una delle decisioni architetturali fondamentali.
 
@@ -724,7 +724,7 @@ pub struct SanitizationAction {
 
 La CLI si occupa di:
 
-- parsing degli argomenti;
+- ✅ parsing degli argomenti;
 - caricamento della configurazione;
 - output;
 - verbosity;
@@ -863,7 +863,7 @@ Implementare:
 - ✅ input da file;
 - ✅ parsing HTML;
 - ✅ DOM;
-- prime regole HTML;
+- ✅ prime regole HTML;
 - output sanitizzato;
 - JSON report.
 

@@ -1,32 +1,59 @@
-use sanitiser_core::config::Policy;
-use clap::Parser;
-use sanitiser_core::input::{self, Input};
+mod cli;
 
-#[derive(Parser, Debug)]
-#[command(name = "web-sanitizer", version, about = "Sanitiser per contenuti web")]
-struct Args {
-    /// File, directory o liste di URL da elaborare (batch mode: più
-    /// argomenti sono ammessi).
-    #[arg(required = true)]
-    inputs: Vec<String>,
-}
+use anyhow::{bail, ensure, Context};
+use clap::Parser;
+use sanitiser_core::config::Policy;
+use sanitiser_core::input::{self, AssetKind, Input};
+use sanitiser_core::sanitise;
+
+use cli::Args;
 
 fn main() -> anyhow::Result<()> {
-
     let args = Args::parse();
     let resolved = input::resolve_args(&args.inputs)?;
-    let _policy = Policy::default();
+    let policy = Policy::default();
 
     for item in &resolved {
         match item {
-            Input::File(p) => println!("[file]      {}", p.display()),
+            Input::File(p) => {
+                let file = input::single_file(p)
+                    .with_context(|| format!("impossibile preparare il file {}", p.display()))?;
+                ensure!(
+                    file.kind == AssetKind::Html,
+                    "tipo di file non supportato: {} (richiesto .html, .htm o .xhtml)",
+                    p.display()
+                );
+
+                let bytes = input::read_file(&file.absolute_path)
+                    .with_context(|| format!("impossibile leggere il file {}", p.display()))?;
+                let (output, report) = sanitise(&bytes, &policy)
+                    .with_context(|| format!("impossibile elaborare il file {}", p.display()))?;
+
+                println!(
+                    "[elaborato] {}: azioni: {}; byte HTML: {} (in memoria, nessun file salvato)",
+                    p.display(),
+                    report.actions.len(),
+                    output.len()
+                );
+            }
             Input::Directory(p) => {
                 println!("[directory] {}", p.display());
                 for f in input::walk_directory(p)? {
-                    println!("            -> {} ({:?})", f.relative_path.display(), f.kind);
+                    println!(
+                        "            -> {} ({:?})",
+                        f.relative_path.display(),
+                        f.kind
+                    );
                 }
+                bail!(
+                    "directory riconosciuta ma elaborazione non ancora supportata: {}",
+                    p.display()
+                );
             }
-            Input::Url(u) => println!("[url]       {}", u),
+            Input::Url(u) => {
+                println!("[url]       {}", u);
+                bail!("URL riconosciuto ma download ed elaborazione non ancora supportati: {u}");
+            }
         }
     }
     Ok(())

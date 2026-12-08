@@ -13,7 +13,8 @@ pub mod sanitizer;
 pub use error::SanitiseError;
 pub use report::SanitiseReport;
 
-/// Punto di ingresso pubblico dell'engine (stub iniziale).
-pub fn sanitise(_input: &[u8], _policy: &config::Policy) -> Result<(Vec<u8>, SanitiseReport), SanitiseError> {
-    todo!("collegare parsing HTML + regole di policy")
+/// Sanitizza byte HTML UTF-8 e restituisce i byte risultanti e le azioni svolte.
+/// La lettura e il salvataggio dei file sono responsabilità del chiamante.
+pub fn sanitise(input: &[u8], policy: &config::Policy) -> Result<(Vec<u8>, SanitiseReport), SanitiseError> {
+    sanitizer::engine::sanitise(input, policy)
 }

@@ -2,20 +2,35 @@
 
 ## A che punto è il progetto
 
-Al momento il programma può ricevere dalla riga di comando percorsi di file,
-directory e URL: li riconosce e li mostra, e nel caso di una directory elenca
-i file trovati. Non esegue ancora automaticamente la sanitizzazione. Nel core
-esiste già una funzione che legge un file locale come sequenza di **byte**:
-sono i dati con cui il file è già memorizzato, non una trasformazione speciale
-in bit. Se quei byte rappresentano HTML in UTF-8, il parser li interpreta e
-costruisce un DOM, cioè una struttura ad albero della pagina. Su questo albero
-sono disponibili singole regole per rimuovere event handler, script non
-autorizzati e meta refresh; le modifiche possono essere descritte da azioni di
-report e il DOM può essere riconvertito in byte HTML. Questi componenti si
-possono già usare chiamandoli direttamente dalla libreria, ma il motore e la
-CLI non li collegano ancora in una pipeline completa: oggi il programma non
-salva automaticamente un file sanitizzato né un report JSON e non scarica gli
-URL. Il resto della guida spiega le funzioni disponibili e come collegarle.
+Al momento il programma può ricevere dalla riga di comando:
+
+- file HTML locali (`.html`, `.htm`, `.xhtml`): li legge, applica le regole
+  disponibili e mostra il numero di azioni e la dimensione dell'HTML prodotto;
+- directory: le riconosce ed elenca i file, ma segnala che l'elaborazione
+  della directory non è ancora supportata;
+- URL HTTP/HTTPS, anche tramite un file che ne contiene una lista: li
+  riconosce, ma segnala che download ed elaborazione non sono ancora supportati.
+
+HTML e report vengono prodotti **in memoria**: la CLI mostra un riepilogo,
+senza salvare file. I file originali rimangono invariati. Directory, URL,
+file non HTML ed errori di lettura o codifica terminano l'esecuzione con un
+codice diverso da zero.
+
+**Come viene elaborato un file HTML?** La CLI usa il core per eseguire questi
+passaggi; le stesse funzioni restano disponibili agli altri chiamanti della libreria:
+
+1. Leggere il file come sequenza di **byte**, cioè i dati con cui è già
+   memorizzato. Non si tratta di una trasformazione speciale in bit.
+2. Interpretare i byte come HTML in UTF-8 e costruire il **DOM**, una
+   rappresentazione ad albero della pagina.
+3. Applicare al DOM le regole disponibili: rimozione degli event handler,
+   degli script non autorizzati e dei meta refresh. Ogni regola restituisce
+   le azioni che descrivono le modifiche effettuate.
+4. Convertire il DOM risultante in byte HTML, pronti per essere salvati.
+
+**Cosa manca?** La CLI richiama il motore con la policy predefinita, ma non
+salva ancora l'HTML risultante né il report JSON. Restano da aggiungere il
+caricamento della policy da file e l'elaborazione di directory e risorse remote.
 
 Questa guida accompagna la lettura delle funzioni scritte per il parsing HTML,
 la rimozione degli event handler, il controllo degli script e i meta refresh. Ogni sezione
@@ -37,9 +52,8 @@ testo TOML ──► Policy::from_toml │
                                └── serialize_html ────────────► byte HTML
 ```
 
-È la composizione prevista per il motore. Le funzioni sono disponibili;
-`sanitise` in `src/lib.rs` contiene ancora `todo!()` e la CLI non le collega
-ancora in un'esecuzione completa.
+Questa composizione è implementata nel motore e disponibile tramite `sanitise`
+in `src/lib.rs`. La CLI la richiama per ogni file HTML locale.
 
 ## 1. File `src/parser/html.rs`: costruire il DOM e produrre l'HTML
 
@@ -448,64 +462,68 @@ Il frammento deriva dal DOM, quindi può differire dalla formattazione originale
 Le funzioni restituiscono strutture Rust; il livello di output potrà convertirle
 in JSON usando il modello serializzabile già presente in `src/report.rs`.
 
-## 7. Collegare le funzioni: un esempio di chiamante
+## 7. Usare il motore: un esempio di chiamante
 
-Questo esempio combina le API descritte. È il collegamento da trasferire nel
-motore: [src/sanitizer/engine.rs](src/sanitizer/engine.rs) è ancora vuoto e
-`sanitise` in [src/lib.rs](src/lib.rs) contiene ancora `todo!()`.
+[src/sanitizer/engine.rs](src/sanitizer/engine.rs) collega le funzioni
+descritte. Il punto di ingresso pubblico è `sanitise` in
+[src/lib.rs](src/lib.rs): riceve byte HTML e una `Policy` già costruita.
 
 ```rust
 use std::error::Error;
 use sanitiser_core::config::Policy;
-use sanitiser_core::parser::html::{parse_html, serialize_html};
 use sanitiser_core::report::SanitiseReport;
-use sanitiser_core::sanitizer::html::{
-    remove_disallowed_scripts, remove_event_handlers, remove_meta_refresh,
-};
+use sanitiser_core::sanitise;
 
 fn esempio_pipeline(
     input: &[u8],
     config_text: &str,
 ) -> Result<(Vec<u8>, SanitiseReport), Box<dyn Error>> {
-    let policy = Policy::from_toml(config_text)?;       // src/config.rs
-    let mut document = parse_html(input)?;            // src/parser/html.rs
-    let mut report = SanitiseReport::default();       // src/report.rs
-
-    report.actions.extend(
-        remove_event_handlers(&mut document),         // src/sanitizer/html.rs
-    );
-    report.actions.extend(
-        remove_disallowed_scripts(&mut document, &policy.scripts),
-    );
-    report.actions.extend(
-        remove_meta_refresh(&mut document),           // src/sanitizer/html.rs
-    );
-
-    let output = serialize_html(&document);           // src/parser/html.rs
-    Ok((output, report))
+    let policy = Policy::from_toml(config_text)?;
+    Ok(sanitise(input, &policy)?)
 }
 ```
 
 Il chiamante riceve il contenuto HTML elaborato e il report. Dovrà poi salvarli.
-`Box<dyn Error>` semplifica l'esempio; il motore definitivo dovrà raccordare
-gli errori TOML e UTF-8 con il tipo di errore pubblico del core.
+Il motore restituisce `SanitiseError::InvalidUtf8` se l'input non è UTF-8
+valido; gli eventuali errori TOML provengono invece da `Policy::from_toml`.
+`Box<dyn Error>` permette all'esempio di propagare entrambi.
 
 ### Da dove entreranno gli argomenti dell'utente
 
 Nel file [sanitiser-cli/src/main.rs](../sanitiser-cli/src/main.rs), `main`
-riceve gli input da `Args::parse()` e li passa a `input::resolve_args`.
-Oggi stampa gli input riconosciuti e, per le directory, elenca i file.
-Il collegamento alle funzioni sopra deve ancora essere implementato.
+riceve gli input da `Args::parse()`, definito in
+[sanitiser-cli/src/cli.rs](../sanitiser-cli/src/cli.rs), e li passa a
+`input::resolve_args`. Per un `Input::File`, usa `single_file` per verificarne
+il tipo, `read_file` per leggerne i byte e `sanitise` per elaborarli.
 
-La CLI accetta percorsi di file, directory, liste di URL e URL HTTP/HTTPS,
-anche come più argomenti. Non sono ancora presenti `--config`, `--output`
-o `--fetch`. Il riconoscimento di un URL non avvia un download.
+I file HTML vengono elaborati in sequenza, nell'ordine degli argomenti,
+usando una sola `Policy::default()`: tutti gli script sono rimossi, insieme
+agli event handler e ai meta refresh. Il primo errore interrompe il batch;
+il riconoscimento di tutti gli argomenti avviene prima dell'elaborazione.
 
-Quando aggiungeremo il caricamento della configurazione, il flusso sarà:
+Per esempio, dalla directory `web_sanitiser`:
+
+```bash
+cargo run -p sanitiser-cli -- pagina.html
+cargo run -p sanitiser-cli -- prima.html seconda.htm
+```
+
+Il riepilogo indica `azioni: 0` se le regole attuali non hanno effettuato
+rimozioni: non certifica che il contenuto sia sicuro. L'HTML può cambiare
+formattazione durante parsing e serializzazione anche senza azioni.
+
+La scelta del parser dipende dall'estensione, senza verifica MIME: anche
+`.xhtml` viene trattato come HTML5, non come XML. Un file che contiene solo
+URL validi, righe vuote e commenti viene interpretato come lista di URL
+indipendentemente dall'estensione. I file non UTF-8 ricadono invece su
+`Input::File`: per un file HTML sarà il motore a restituire `InvalidUtf8`.
+
+Non sono ancora presenti `--config`, `--output` o `--fetch`. Il percorso
+attuale e quello previsto per la configurazione sono:
 
 ```text
-percorso HTML dalla CLI → read_file → byte per parse_html
-percorso TOML dalla CLI → lettura del testo → Policy::from_toml
+percorso HTML dalla CLI → single_file → read_file → sanitise → HTML + report in memoria
+futuro percorso TOML dalla CLI → lettura del testo → Policy::from_toml
 ```
 
 `urls.txt` identifica gli input da elaborare; `allowed_sources` nel TOML
@@ -513,7 +531,8 @@ identifica gli script da autorizzare. Passare il TOML come semplice argomento
 posizionale oggi non lo carica come policy.
 
 I test delle funzioni si trovano nei blocchi `#[cfg(test)]` di
-`src/parser/html.rs`, `src/config.rs` e `src/sanitizer/html.rs`.
-L'ultima verifica del codice ha completato 22 test con esito positivo.
+`src/parser/html.rs`, `src/config.rs` e `src/sanitizer/html.rs`; quelli della
+pipeline pubblica si trovano in `tests/pipeline.rs`. I test del comando
+sono in [sanitiser-cli/tests/cli.rs](../sanitiser-cli/tests/cli.rs).
 Dalla directory `web_sanitiser` si possono eseguire con
 `cargo test --workspace --offline --locked`, se le dipendenze sono in cache.

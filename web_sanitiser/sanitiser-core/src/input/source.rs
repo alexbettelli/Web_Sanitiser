@@ -105,14 +105,22 @@ fn classify_arg(raw: &str) -> InputResult<Vec<Input>> {
 /// Ritorna:
 /// - `Ok(Some(urls))` se il file contiene **solo** righe vuote/commenti
 ///   e URL assoluti validi, con almeno un URL;
-/// - `Ok(None)` se il file non sembra una lista di URL (es. è HTML),
+/// - `Ok(None)` se il file non sembra una lista di URL (es. è HTML o non è UTF-8),
 ///   nel qual caso il chiamante lo tratterà come `Input::File`;
 /// - `Err(_)` in caso di errore di I/O nella lettura.
 fn try_parse_url_list(path: &Path) -> InputResult<Option<Vec<Url>>> {
-    let content = fs::read_to_string(path).map_err(|source| InputError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        // Un file non UTF-8 non è una lista di URL testuale. Lasciamo che
+        // la fase di elaborazione gestisca il contenuto e la sua codifica.
+        Err(source) if source.kind() == std::io::ErrorKind::InvalidData => return Ok(None),
+        Err(source) => {
+            return Err(InputError::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
 
     let mut urls = Vec::new();
     for line in content.lines() {

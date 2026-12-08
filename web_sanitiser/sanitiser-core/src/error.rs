@@ -14,6 +14,8 @@ use std::path::PathBuf;
 pub enum SanitiseError {
     #[error(transparent)]
     Input(#[from] InputError),
+    #[error("il contenuto HTML non è UTF-8 valido: {0}")]
+    InvalidUtf8(#[from] std::str::Utf8Error),
 }
 
 /// Errori specifici della fase di input
