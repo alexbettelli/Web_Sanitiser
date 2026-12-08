@@ -50,7 +50,7 @@ impl Drop for TestFiles {
 }
 
 #[test]
-fn applies_all_rules_without_writing_output_files() -> Result<(), Box<dyn Error>> {
+fn applies_all_rules_and_saves_html_and_json() -> Result<(), Box<dyn Error>> {
     let files = TestFiles::new()?;
     let input = b"<meta http-equiv='refresh' content='0'><button onclick='evil()'>Premi</button><script>evil()</script>";
     files.write("pagina.html", input)?;
@@ -60,10 +60,44 @@ fn applies_all_rules_without_writing_output_files() -> Result<(), Box<dyn Error>
 
     assert!(result.status.success(), "{:?}", result);
     assert!(stdout.contains("[elaborato] pagina.html: azioni: 3;"));
-    assert!(stdout.contains("in memoria, nessun file salvato"));
+    assert!(stdout.contains("HTML: pagina.cleaned.html; JSON: pagina.json"));
     assert!(result.stderr.is_empty());
     assert_eq!(fs::read(files.root.join("pagina.html"))?, input);
-    assert_eq!(fs::read_dir(&files.root)?.count(), 1);
+
+    let html = fs::read_to_string(files.root.join("pagina.cleaned.html"))?;
+    assert!(html.contains("<button>Premi</button>"));
+    assert!(!html.contains("onclick"));
+    assert!(!html.contains("<script"));
+    assert!(!html.contains("http-equiv=\"refresh\""));
+
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(files.root.join("pagina.json"))?)?;
+    assert_eq!(report["input"], "pagina.html");
+    assert_eq!(report["status"], "sanitized");
+    let actions = report["actions"]
+        .as_array()
+        .expect("actions deve essere una lista");
+    assert_eq!(actions.len(), 3);
+    for rule in [
+        "remove-event-handler",
+        "remove-disallowed-script",
+        "remove-meta-refresh",
+    ] {
+        let action = actions
+            .iter()
+            .find(|action| action["rule"] == rule)
+            .expect("ogni rimozione deve essere riportata");
+        assert!(action["location"]
+            .as_str()
+            .expect("location deve essere testo")
+            .starts_with('/'));
+        assert!(!action["original_fragment"]
+            .as_str()
+            .expect("frammento originale mancante")
+            .is_empty());
+        assert_eq!(action["replacement"], "");
+    }
+    assert_eq!(fs::read_dir(&files.root)?.count(), 3);
     Ok(())
 }
 
@@ -77,6 +111,12 @@ fn accepts_clean_html_with_spaces_in_the_path() -> Result<(), Box<dyn Error>> {
     assert!(result.status.success(), "{:?}", result);
     assert!(String::from_utf8_lossy(&result.stdout)
         .contains("[elaborato] pagina pulita.html: azioni: 0;"));
+    let html = fs::read_to_string(files.root.join("pagina pulita.cleaned.html"))?;
+    assert!(html.contains("<p>Città</p>"));
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(files.root.join("pagina pulita.json"))?)?;
+    assert_eq!(report["status"], "clean");
+    assert_eq!(report["actions"], serde_json::json!([]));
     Ok(())
 }
 
@@ -94,6 +134,14 @@ fn processes_multiple_html_files_in_argument_order() -> Result<(), Box<dyn Error
     assert_eq!(lines.len(), 2);
     assert!(lines[0].contains("prima.HTM: azioni: 1;"));
     assert!(lines[1].contains("seconda.xhtml: azioni: 0;"));
+    for name in [
+        "prima.cleaned.html",
+        "prima.json",
+        "seconda.cleaned.html",
+        "seconda.json",
+    ] {
+        assert!(files.root.join(name).is_file(), "output mancante: {name}");
+    }
     Ok(())
 }
 
@@ -122,6 +170,8 @@ fn reports_invalid_utf8_from_the_engine_with_file_context() -> Result<(), Box<dy
     assert!(stderr.contains("impossibile elaborare il file invalida.html"));
     assert!(stderr.contains("il contenuto HTML non è UTF-8 valido"));
     assert!(result.stdout.is_empty());
+    assert!(!files.root.join("invalida.cleaned.html").exists());
+    assert!(!files.root.join("invalida.json").exists());
     Ok(())
 }
 
@@ -191,6 +241,10 @@ fn stops_processing_after_the_first_error() -> Result<(), Box<dyn Error>> {
     assert!(stdout.contains("[elaborato] prima.html: azioni: 1;"));
     assert!(!stdout.contains("ultima.html"));
     assert!(String::from_utf8_lossy(&result.stderr).contains("invalida.html"));
+    assert!(files.root.join("prima.cleaned.html").is_file());
+    assert!(files.root.join("prima.json").is_file());
+    assert!(!files.root.join("invalida.cleaned.html").exists());
+    assert!(!files.root.join("ultima.cleaned.html").exists());
     Ok(())
 }
 
@@ -201,11 +255,47 @@ fn documents_supported_inputs_in_help_and_requires_an_input() -> Result<(), Box<
     let help = files.run(&["--help"])?;
     assert!(help.status.success());
     let stdout = String::from_utf8_lossy(&help.stdout);
-    assert!(stdout.contains("non salva file"));
+    assert!(stdout.contains("nome.cleaned.html e nome.json"));
     assert!(stdout.contains(".html, .htm, .xhtml"));
 
     let no_input = files.run(&[])?;
     assert!(!no_input.status.success());
     assert!(!no_input.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
+fn preserves_existing_outputs_and_leaves_no_partial_pair() -> Result<(), Box<dyn Error>> {
+    for existing in ["pagina.cleaned.html", "pagina.json"] {
+        let files = TestFiles::new()?;
+        let input = b"<p onclick='evil()'>Testo</p>";
+        files.write("pagina.html", input)?;
+        files.write(existing, b"da conservare")?;
+
+        let result = files.run(&["pagina.html"])?;
+
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&result.stderr).contains(existing));
+        assert_eq!(fs::read(files.root.join("pagina.html"))?, input);
+        assert_eq!(fs::read(files.root.join(existing))?, b"da conservare");
+        assert_eq!(fs::read_dir(&files.root)?.count(), 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn saves_beside_the_input_when_called_from_another_directory() -> Result<(), Box<dyn Error>> {
+    let files = TestFiles::new()?;
+    let working_directory = TestFiles::new()?;
+    files.write("pagina.html", b"<p>Testo</p>")?;
+    let input = files.root.join("pagina.html");
+
+    let result = working_directory.run(&[&input.to_string_lossy()])?;
+
+    assert!(result.status.success(), "{:?}", result);
+    assert!(files.root.join("pagina.cleaned.html").is_file());
+    assert!(files.root.join("pagina.json").is_file());
+    assert_eq!(fs::read_dir(&working_directory.root)?.count(), 0);
     Ok(())
 }

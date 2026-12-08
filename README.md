@@ -864,8 +864,8 @@ Implementare:
 - ✅ parsing HTML;
 - ✅ DOM;
 - ✅ prime regole HTML;
-- output sanitizzato;
-- JSON report.
+- ✅ output sanitizzato;
+- ✅ JSON report.
 
 ### Fase 2 — Policy
 

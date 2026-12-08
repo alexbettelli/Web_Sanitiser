@@ -1011,6 +1011,7 @@ dependencies = [
  "anyhow",
  "clap",
  "sanitiser-core",
+ "serde_json",
 ]
 
 [[package]]

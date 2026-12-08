@@ -6,8 +6,8 @@ use clap::Parser;
     version,
     about = "Sanitiser per contenuti web",
     long_about = "Elabora file HTML locali in UTF-8 usando la policy predefinita.\n\
-                  Mostra il numero di azioni e la dimensione dell'HTML prodotto in memoria; \
-                  non salva file né report JSON.\n\
+                  Salva nome.cleaned.html e nome.json accanto al file originale, \
+                  senza sovrascrivere file esistenti.\n\
                   Directory e URL vengono riconosciuti, ma non sono ancora elaborabili."
 )]
 pub(crate) struct Args {

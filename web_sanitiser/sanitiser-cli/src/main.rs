@@ -1,4 +1,5 @@
 mod cli;
+mod output;
 
 use anyhow::{bail, ensure, Context};
 use clap::Parser;
@@ -28,12 +29,14 @@ fn main() -> anyhow::Result<()> {
                     .with_context(|| format!("impossibile leggere il file {}", p.display()))?;
                 let (output, report) = sanitise(&bytes, &policy)
                     .with_context(|| format!("impossibile elaborare il file {}", p.display()))?;
+                let (html_path, json_path) = output::save_results(p, &output, &report)?;
 
                 println!(
-                    "[elaborato] {}: azioni: {}; byte HTML: {} (in memoria, nessun file salvato)",
+                    "[elaborato] {}: azioni: {}; HTML: {}; JSON: {}",
                     p.display(),
                     report.actions.len(),
-                    output.len()
+                    html_path.display(),
+                    json_path.display()
                 );
             }
             Input::Directory(p) => {
