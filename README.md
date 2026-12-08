@@ -210,7 +210,7 @@ Non bisogna implementare un parser HTML da zero.
 
 Il sanitiser deve gestire almeno:
 
-### Event handler inline
+### ✅ Event handler inline
 
 Esempi:
 
@@ -222,7 +222,7 @@ Esempi:
 
 Devono essere rimossi secondo policy.
 
-### Script
+### ✅ Script
 
 Esempio:
 
@@ -274,7 +274,7 @@ Esempio:
 
 Il sanitiser deve verificare l'origine e gestire gli elementi non affidabili.
 
-### Meta refresh
+### ✅ Meta refresh
 
 Esempio:
 
@@ -857,12 +857,12 @@ Non conviene implementare tutto contemporaneamente.
 
 Implementare:
 
-- workspace;
-- `sanitizer-core`;
-- `sanitizer-cli`;
-- input da file;
-- parsing HTML;
-- DOM;
+- ✅ workspace;
+- ✅ `sanitizer-core`;
+- ✅ `sanitizer-cli`;
+- ✅ input da file;
+- ✅ parsing HTML;
+- ✅ DOM;
 - prime regole HTML;
 - output sanitizzato;
 - JSON report.

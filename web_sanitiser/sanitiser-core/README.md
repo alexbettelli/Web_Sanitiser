@@ -1,5 +1,22 @@
 # sanitiser-core — Guida alle funzioni implementate
 
+## A che punto è il progetto
+
+Al momento il programma può ricevere dalla riga di comando percorsi di file,
+directory e URL: li riconosce e li mostra, e nel caso di una directory elenca
+i file trovati. Non esegue ancora automaticamente la sanitizzazione. Nel core
+esiste già una funzione che legge un file locale come sequenza di **byte**:
+sono i dati con cui il file è già memorizzato, non una trasformazione speciale
+in bit. Se quei byte rappresentano HTML in UTF-8, il parser li interpreta e
+costruisce un DOM, cioè una struttura ad albero della pagina. Su questo albero
+sono disponibili singole regole per rimuovere event handler, script non
+autorizzati e meta refresh; le modifiche possono essere descritte da azioni di
+report e il DOM può essere riconvertito in byte HTML. Questi componenti si
+possono già usare chiamandoli direttamente dalla libreria, ma il motore e la
+CLI non li collegano ancora in una pipeline completa: oggi il programma non
+salva automaticamente un file sanitizzato né un report JSON e non scarica gli
+URL. Il resto della guida spiega le funzioni disponibili e come collegarle.
+
 Questa guida accompagna la lettura delle funzioni scritte per il parsing HTML,
 la rimozione degli event handler, il controllo degli script e i meta refresh. Ogni sezione
 indica il file da aprire e segue i dati dall'ingresso al risultato.
