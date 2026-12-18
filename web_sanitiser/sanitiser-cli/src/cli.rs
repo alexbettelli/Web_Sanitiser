@@ -1,3 +1,5 @@
+// Con derive(Parser), clap usa i campi di Args e gli attributi command e arg
+// per generare sia il codice che legge gli argomenti sia la guida --help.
 use clap::Parser;
 
 #[derive(Parser, Debug)]
