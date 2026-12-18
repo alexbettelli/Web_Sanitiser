@@ -13,7 +13,8 @@
 //! toccare il filesystem, mentre un path locale viene ispezionato per
 //! distinguere file singoli, directory e liste di URL.
 
-use std::fs;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use url::Url;
 
@@ -75,7 +76,6 @@ fn classify_arg(raw: &str) -> InputResult<Vec<Input>> {
         }
     }
 
-
     // 2. Altrimenti trattiamo l'argomento come un path locale.
     let path = PathBuf::from(raw);
     if !path.exists() {
@@ -99,23 +99,36 @@ fn classify_arg(raw: &str) -> InputResult<Vec<Input>> {
     Err(InputError::UnknownInputKind(path))
 }
 
-/// Prova a interpretare `path` come un file di testo con un URL per riga 
+/// Prova a interpretare `path` come un file di testo con un URL per riga
 /// Righe vuote e righe che iniziano con `#` sono ignorate
 ///
 /// Ritorna:
 /// - `Ok(Some(urls))` se il file contiene **solo** righe vuote/commenti
 ///   e URL assoluti validi, con almeno un URL;
-/// - `Ok(None)` se il file non sembra una lista di URL (es. è HTML),
+/// - `Ok(None)` se il file non sembra una lista di URL (es. è HTML o non è UTF-8),
 ///   nel qual caso il chiamante lo tratterà come `Input::File`;
 /// - `Err(_)` in caso di errore di I/O nella lettura.
 fn try_parse_url_list(path: &Path) -> InputResult<Option<Vec<Url>>> {
-    let content = fs::read_to_string(path).map_err(|source| InputError::Io {
+    let read_list = || {
+        let file = File::open(path)?;
+        parse_url_list(BufReader::new(file))
+    };
+
+    read_list().map_err(|source| InputError::Io {
         path: path.to_path_buf(),
         source,
-    })?;
+    })
+}
 
+fn parse_url_list(reader: impl BufRead) -> io::Result<Option<Vec<Url>>> {
     let mut urls = Vec::new();
-    for line in content.lines() {
+    for line in reader.lines() {
+        let line = match line {
+            Ok(line) => line,
+            // Un contenuto non UTF-8 sarà gestito come file normale.
+            Err(source) if source.kind() == io::ErrorKind::InvalidData => return Ok(None),
+            Err(source) => return Err(source),
+        };
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -142,3 +155,46 @@ fn is_supported_scheme(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
 }
 
+#[cfg(test)]
+mod tests {
+    use std::io::{self, BufReader, Cursor};
+
+    use super::parse_url_list;
+
+    #[test]
+    fn recognizes_urls_comments_and_whitespace() -> io::Result<()> {
+        let input =
+            " # commento\r\n\n\u{2003}HTTPS://example.com/uno\u{2003}\r\nhttps://example.org/due";
+        let urls = parse_url_list(input.as_bytes())?.expect("lista valida");
+
+        assert_eq!(urls.len(), 2);
+        assert_eq!(urls[0].as_str(), "https://example.com/uno");
+        assert_eq!(urls[1].as_str(), "https://example.org/due");
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_empty_mixed_and_non_utf8_lists() -> io::Result<()> {
+        let inputs: &[&[u8]] = &[
+            b"",
+            b"# solo commenti\n",
+            b"https://example.com\n<p>Testo</p>",
+            b"ftp://example.com/file",
+            b"https://example.com\n\xff",
+        ];
+        for input in inputs {
+            assert!(parse_url_list(*input)?.is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stops_reading_multiline_html_after_the_first_line() -> io::Result<()> {
+        let html = "<html>\n".repeat(128 * 1024);
+        let mut reader = BufReader::with_capacity(32, Cursor::new(html));
+
+        assert!(parse_url_list(&mut reader)?.is_none());
+        assert_eq!(reader.get_ref().position(), 32);
+        Ok(())
+    }
+}

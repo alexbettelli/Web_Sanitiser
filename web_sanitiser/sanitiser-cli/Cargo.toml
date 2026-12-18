@@ -8,6 +8,13 @@ name = "web-sanitizer"
 path = "src/main.rs"
 
 [dependencies]
+# La libreria locale riconosce gli input e applica le regole di sanitizzazione.
 sanitiser-core = { path = "../sanitiser-core" }
+
+# workspace = true usa le versioni e le opzioni definite nel Cargo.toml comune.
+# anyhow aggiunge agli errori dettagli come il percorso del file coinvolto.
 anyhow.workspace = true
+# clap trasforma gli argomenti del terminale nella struttura Args.
 clap.workspace = true
+# serde_json produce il report JSON con le modifiche apportate all'HTML.
+serde_json.workspace = true
