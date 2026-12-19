@@ -6,8 +6,8 @@ Al momento il programma può ricevere dalla riga di comando:
 
 - file HTML locali (`.html`, `.htm`, `.xhtml`): li legge, applica le regole
   disponibili, salva HTML e report JSON e mostra il numero di azioni;
-- directory: le riconosce ed elenca i file, ma segnala che l'elaborazione
-  della directory non è ancora supportata;
+- directory: sanitizza gli HTML anche nelle sottocartelle, ignorando gli altri
+  tipi di file e gli output con suffisso `.cleaned.html`;
 - URL HTTP/HTTPS, anche tramite un file che ne contiene una lista: li
   riconosce, ma segnala che download ed elaborazione non sono ancora supportati.
 
@@ -17,7 +17,7 @@ La CLI salva i risultati **accanto al file originale**:
 - `pagina.html` → `pagina.json`, con il report delle azioni.
 
 I file originali rimangono invariati. Se un output esiste già, il comando
-si ferma senza sovrascriverlo. Directory, URL, file non HTML ed errori di
+si ferma senza sovrascriverlo. URL, file non HTML passati direttamente ed errori di
 lettura, codifica o scrittura terminano l'esecuzione con un codice diverso da zero.
 
 **Come viene elaborato un file HTML?** La CLI usa il core per eseguire questi
@@ -276,8 +276,8 @@ report derivano dal DOM e possono differire dalla formattazione del file origina
 | `main` | Nessun parametro Rust esplicito; legge gli argomenti tramite `Args::parse()` | Risolve gli input, crea una policy predefinita e, per ogni file HTML, chiama `single_file`, `read_file`, `sanitise` e `save_results`. Mostra le azioni e i percorsi degli output. | `anyhow::Result<()>`: `Ok(())` al termine, oppure un errore contestualizzato. |
 
 I file sono elaborati in sequenza e il primo errore interrompe il batch.
-Per le directory viene mostrato l'elenco dei file, seguito dall'errore di
-operazione non supportata. Gli URL vengono riconosciuti ma non scaricati.
+Per le directory, `walk_directory` raccoglie i percorsi e `process_html`
+elabora ogni HTML selezionato. Gli URL vengono riconosciuti ma non scaricati.
 
 ### [cli.rs](../sanitiser-cli/src/cli.rs)
 
@@ -405,7 +405,7 @@ gli errori possono essere propagati con `?` e le asserzioni controllano i risult
 | `reports_missing_input_path` | Un percorso inesistente produce un errore. |
 | `reports_invalid_utf8_from_the_engine_with_file_context` | L'errore UTF-8 contiene il nome del file e non produce output. |
 | `rejects_non_html_files_including_binary_assets` | CSS e file binari non vengono trattati come HTML. |
-| `preserves_directory_listing_and_reports_unsupported_processing` | L'elenco dei file resta disponibile, ma la directory non risulta sanitizzata. |
+| `processes_nested_html_and_skips_assets_and_outputs` | Verifica gli HTML nelle sottocartelle e l'esclusione degli altri asset e degli output precedenti. |
 | `recognizes_urls_and_url_lists_without_downloading` | URL diretti e liste vengono riconosciuti senza avviare download. |
 | `stops_processing_after_the_first_error` | Il batch si ferma al primo errore e conserva gli output precedenti. |
 | `documents_supported_inputs_in_help_and_requires_an_input` | Guida del comando e obbligatorietà di almeno un input. |

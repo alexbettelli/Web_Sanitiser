@@ -39,13 +39,7 @@ impl TestFiles {
 
 impl Drop for TestFiles {
     fn drop(&mut self) {
-        // Le fixture sono solo file direttamente dentro questa directory.
-        if let Ok(entries) = fs::read_dir(&self.root) {
-            for entry in entries.flatten() {
-                let _ = fs::remove_file(entry.path());
-            }
-        }
-        let _ = fs::remove_dir(&self.root);
+        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -193,19 +187,29 @@ fn rejects_non_html_files_including_binary_assets() -> Result<(), Box<dyn Error>
 }
 
 #[test]
-fn preserves_directory_listing_and_reports_unsupported_processing() -> Result<(), Box<dyn Error>> {
+fn processes_nested_html_and_skips_assets_and_outputs() -> Result<(), Box<dyn Error>> {
     let files = TestFiles::new()?;
-    files.write("pagina.html", b"<p>Testo</p>")?;
+    fs::create_dir(files.root.join("pages"))?;
+    files.write("index.html", b"<p>Home</p>")?;
+    files.write("pages/test.htm", b"<p onclick='test()'>Testo</p>")?;
+    files.write("pages/info.xhtml", b"<p>Info</p>")?;
+    files.write("pages/style.css", b"body {}")?;
+    files.write("old.cleaned.html", b"<p>Old</p>")?;
 
     let result = files.run(&["."])?;
-    let stdout = String::from_utf8_lossy(&result.stdout);
-    let stderr = String::from_utf8_lossy(&result.stderr);
-
-    assert!(!result.status.success());
-    assert!(stdout.contains("[directory] ."));
-    assert!(stdout.contains("pagina.html (Html)"));
-    assert!(!stdout.contains("[elaborato]"));
-    assert!(stderr.contains("directory riconosciuta ma elaborazione non ancora supportata"));
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    for name in ["index", "pages/test", "pages/info"] {
+        assert!(files.root.join(format!("{name}.cleaned.html")).exists());
+        assert!(files.root.join(format!("{name}.json")).exists());
+    }
+    let html = fs::read_to_string(files.root.join("pages/test.cleaned.html"))?;
+    assert!(html.contains("Testo") && !html.contains("onclick"));
+    assert!(!files.root.join("pages/style.json").exists());
+    assert!(!files.root.join("old.cleaned.cleaned.html").exists());
     Ok(())
 }
 
