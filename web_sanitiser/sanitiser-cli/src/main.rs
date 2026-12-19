@@ -39,42 +39,23 @@ fn main() -> anyhow::Result<()> {
                     p.display()
                 );
 
-                // Leggiamo l'intero file in memoria come sequenza di byte.
-                let bytes = input::read_file(&file.absolute_path)
-                    .with_context(|| format!("impossibile leggere il file {}", p.display()))?;
-
-                // sanitise restituisce una coppia che separiamo in due variabili.
-                // output contiene l'HTML sanitizzato, report elenca le modifiche.
-                let (output, report) = sanitise(&bytes, &policy)
-                    .with_context(|| format!("impossibile elaborare il file {}", p.display()))?;
-
-                // Salviamo i due risultati accanto all'originale senza sovrascriverlo.
-                // I percorsi restituiti servono per mostrare dove trovare i file.
-                let (html_path, json_path) = output::save_results(p, &output, &report)?;
-
-                println!(
-                    "[elaborato] {}: azioni: {}; HTML: {}; JSON: {}",
-                    p.display(),
-                    report.actions.len(),
-                    html_path.display(),
-                    json_path.display()
-                );
+                process_html(p, &policy)?;
             }
             Input::Directory(p) => {
-                // Per ora elenchiamo soltanto i file. Dopo l'elenco, bail!
-                // restituisce un errore per segnalare che nessun file è stato elaborato.
                 println!("[directory] {}", p.display());
-                for f in input::walk_directory(p)? {
-                    println!(
-                        "            -> {} ({:?})",
-                        f.relative_path.display(),
-                        f.kind
-                    );
+                // Il core visita anche le sottocartelle. Ignoriamo gli altri asset
+                // e gli HTML già generati per evitare file .cleaned.cleaned.html.
+                for file in input::walk_directory(p)? {
+                    let path = &file.absolute_path;
+                    if file.kind == AssetKind::Html
+                        && !path
+                            .to_string_lossy()
+                            .to_ascii_lowercase()
+                            .ends_with(".cleaned.html")
+                    {
+                        process_html(path, &policy)?;
+                    }
                 }
-                bail!(
-                    "directory riconosciuta ma elaborazione non ancora supportata: {}",
-                    p.display()
-                );
             }
             Input::Url(u) => {
                 // La CLI riconosce l'URL, ma il download non è ancora implementato.
@@ -83,5 +64,30 @@ fn main() -> anyhow::Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+// File singoli e file trovati nelle directory seguono la stessa procedura.
+fn process_html(p: &std::path::Path, policy: &Policy) -> anyhow::Result<()> {
+    // Leggiamo l'intero file in memoria come sequenza di byte.
+    let bytes = input::read_file(p)
+        .with_context(|| format!("impossibile leggere il file {}", p.display()))?;
+
+    // sanitise restituisce una coppia che separiamo in due variabili.
+    // output contiene l'HTML sanitizzato, report elenca le modifiche.
+    let (output, report) = sanitise(&bytes, policy)
+        .with_context(|| format!("impossibile elaborare il file {}", p.display()))?;
+
+    // Salviamo i due risultati accanto all'originale senza sovrascriverlo.
+    // I percorsi restituiti servono per mostrare dove trovare i file.
+    let (html_path, json_path) = output::save_results(p, &output, &report)?;
+
+    println!(
+        "[elaborato] {}: azioni: {}; HTML: {}; JSON: {}",
+        p.display(),
+        report.actions.len(),
+        html_path.display(),
+        json_path.display()
+    );
     Ok(())
 }
