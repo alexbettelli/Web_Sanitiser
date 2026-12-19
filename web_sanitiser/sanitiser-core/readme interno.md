@@ -33,9 +33,7 @@ passaggi; le stesse funzioni restano disponibili agli altri chiamanti della libr
 4. Convertire il DOM risultante in byte HTML.
 5. Salvare dalla CLI i byte HTML e il report JSON nei rispettivi file.
 
-**Cosa manca?** La CLI usa ancora la policy predefinita. Restano da aggiungere
-il caricamento della policy da file, l'elaborazione di directory e risorse
-remote e gli altri controlli previsti dal progetto.
+**Configurazione** Con `cargo run -- --config policy.example.toml pagina.html` la CLI applica le regole del file TOML a tutti gli input. Senza `--config` usa la policy predefinita.
 
 ## Struttura attuale del progetto
 
@@ -115,7 +113,7 @@ Questi file non definiscono funzioni Rust.
 | `sanitiser-core/Cargo.toml` | Configura la libreria `sanitiser-core` e le sue dipendenze. |
 | `sanitiser-cli/Cargo.toml` | Configura il programma `web-sanitizer` e la dipendenza dal core. |
 | I due `Cargo.lock` nelle cartelle delle crate | Lockfile presenti nelle singole cartelle; per i comandi del workspace viene usato quello in `web_sanitiser/`. |
-| `web_sanitiser/policy.example.toml` | Esempio di allow-list degli script: `allowed_sources` e `allowed_inline`. La CLI non lo carica ancora. |
+| `web_sanitiser/policy.example.toml` | Esempio di allow-list degli script: `allowed_sources` e `allowed_inline`. Si carica con `--config policy.example.toml`. |
 | `sanitiser-core/readme interno.md` | Questo documento: stato attuale e mappa dei file e delle funzioni. |
 
 ## Libreria: `sanitiser-core/src/`
@@ -273,7 +271,7 @@ report derivano dal DOM e possono differire dalla formattazione del file origina
 
 | Funzione | Parametri ricevuti | Cosa fa | Restituisce |
 |---|---|---|---|
-| `main` | Nessun parametro Rust esplicito; legge gli argomenti tramite `Args::parse()` | Risolve gli input, crea una policy predefinita e, per ogni file HTML, chiama `single_file`, `read_file`, `sanitise` e `save_results`. Mostra le azioni e i percorsi degli output. | `anyhow::Result<()>`: `Ok(())` al termine, oppure un errore contestualizzato. |
+| `main` | Nessun parametro Rust esplicito; legge gli argomenti tramite `Args::parse()` | Risolve gli input, carica la policy indicata o usa quella predefinita e, per ogni file HTML, chiama `single_file`, `read_file`, `sanitise` e `save_results`. Mostra le azioni e i percorsi degli output. | `anyhow::Result<()>`: `Ok(())` al termine, oppure un errore contestualizzato. |
 
 I file sono elaborati in sequenza e il primo errore interrompe il batch.
 Per le directory, `walk_directory` raccoglie i percorsi e `process_html`
@@ -287,7 +285,7 @@ Non contiene funzioni scritte manualmente.
 `Args::parse()` viene generata da `derive(clap::Parser)`: legge gli
 argomenti del processo e restituisce `Args`. Per `--help` mostra la guida;
 se mancano gli input o gli argomenti sono errati termina con un errore
-di utilizzo. `--config`, `--output` e `--fetch` non sono ancora presenti.
+di utilizzo. `--output` e `--fetch` non sono ancora presenti.
 
 ### [output.rs](../sanitiser-cli/src/output.rs)
 

@@ -1,4 +1,4 @@
-# Esempio per Policy::from_toml: la CLI non carica ancora questo file.
+# Esempio di utilizzo: cargo run -- --config policy.example.toml pagina.html
 # Policy::default() usa liste vuote e rimuove tutti gli script.
 
 [scripts]

@@ -44,6 +44,45 @@ impl Drop for TestFiles {
 }
 
 #[test]
+fn applies_config_to_files_and_directories() -> Result<(), Box<dyn Error>> {
+    let files = TestFiles::new()?;
+    files.write("mia policy.toml", b"[scripts]\nallowed_inline = ['ok()']")?;
+    fs::create_dir(files.root.join("pages"))?;
+    for path in ["index.html", "pages/test.html"] {
+        files.write(path, b"<script>ok()</script><script>other()</script>")?;
+    }
+
+    let result = files.run(&["--config", "mia policy.toml", "index.html", "pages"])?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    for path in ["index.cleaned.html", "pages/test.cleaned.html"] {
+        let html = fs::read_to_string(files.root.join(path))?;
+        assert!(html.contains("<script>ok()</script>"));
+        assert!(!html.contains("other()"));
+    }
+    Ok(())
+}
+
+#[test]
+fn rejects_missing_or_invalid_config_before_writing_outputs() -> Result<(), Box<dyn Error>> {
+    let files = TestFiles::new()?;
+    files.write("index.html", b"<p>Test</p>")?;
+    files.write("invalid.toml", b"[scripts")?;
+    files.write("unknown.toml", b"[scripts]\nunknown = true")?;
+    for path in ["missing.toml", "invalid.toml", "unknown.toml"] {
+        let result = files.run(&["--config", path, "index.html"])?;
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains(path));
+        assert!(!files.root.join("index.cleaned.html").exists());
+        assert!(!files.root.join("index.json").exists());
+    }
+    Ok(())
+}
+
+#[test]
 fn applies_all_rules_and_saves_html_and_json() -> Result<(), Box<dyn Error>> {
     let files = TestFiles::new()?;
     let input = b"<meta http-equiv='refresh' content='0'><button onclick='evil()'>Premi</button><script>evil()</script>";

@@ -18,8 +18,18 @@ fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let resolved = input::resolve_args(&args.inputs)?;
 
-    // Tutti i file di questa esecuzione usano le stesse regole predefinite.
-    let policy = Policy::default();
+    // Leggiamo il TOML una sola volta, prima di elaborare file e directory.
+    // La CLI apre il file e il core verifica il contenuto della configurazione.
+    let policy = match args.config {
+        Some(path) => {
+            let text = std::fs::read_to_string(&path).with_context(|| {
+                format!("impossibile leggere la configurazione {}", path.display())
+            })?;
+            Policy::from_toml(&text)
+                .with_context(|| format!("configurazione TOML non valida: {}", path.display()))?
+        }
+        None => Policy::default(),
+    };
 
     // Elaboriamo gli input in ordine. Il primo errore interrompe anche il ciclo.
     for item in &resolved {
