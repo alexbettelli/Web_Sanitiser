@@ -15,15 +15,18 @@ pub struct Policy {
 pub struct HtmlPolicy {
     pub remove_event_handlers: bool,
     pub remove_meta_refresh: bool,
+    pub remove_iframes: bool,
+    pub remove_objects: bool,
 }
 
-// Manteniamo attive entrambe le rimozioni anche se nel TOML manca
-// l'intera sezione [html] oppure una sola delle due opzioni.
+// Le regole omesse nel TOML restano attive anche se manca tutta la sezione [html].
 impl Default for HtmlPolicy {
     fn default() -> Self {
         Self {
             remove_event_handlers: true,
             remove_meta_refresh: true,
+            remove_iframes: true,
+            remove_objects: true,
         }
     }
 }

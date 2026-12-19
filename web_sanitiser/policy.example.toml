@@ -6,6 +6,10 @@
 remove_event_handlers = true
 # Con false la pagina può aggiornarsi o reindirizzare il browser automaticamente.
 remove_meta_refresh = true
+# Rimuove gli elementi insieme al loro contenuto, anche senza src o data.
+# Con false l'elemento può rimanere senza verifica dell'origine.
+remove_iframes = true
+remove_objects = true
 
 [scripts]
 # Autorizza soltanto questi URL completi, senza scaricare le risorse.

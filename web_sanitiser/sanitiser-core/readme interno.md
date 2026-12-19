@@ -37,7 +37,7 @@ cargo run -- pagina.html
 Senza `--config`, la CLI chiama `Policy::default()`. I valori sono definiti
 in [config.rs](src/config.rs). Non serve preparare alcun file e la presenza di
 `policy.example.toml` nella cartella non cambia il risultato. Il programma rimuove
-gli attributi evento, i meta refresh e tutti gli script. In questo modo chi avvia
+iframe, object, attributi evento, meta refresh e tutti gli script. In questo modo chi avvia
 il programma per la prima volta deve autorizzare esplicitamente gli script che
 vuole conservare.
 
@@ -69,7 +69,10 @@ richieste senza avvertire l'utente.
 | Sezione | Chiave | Valore predefinito | Effetto |
 |---|---|---|---|
 | `[html]` | `remove_event_handlers` | `true` | Rimuove gli attributi il cui nome inizia con `on`, come `onclick` e `onerror`, indipendentemente dal codice contenuto. |
-| `[html]` | `remove_meta_refresh` | `true` | Rimuove i tag meta che chiedono al browser di ricaricare la pagina o di reindirizzare il visitatore. |
+| `[html]` | `remove_iframes` | `true` | Elimina gli iframe, anche con srcdoc o senza src. |
+| `[html]` | `remove_objects` | `true` | Elimina gli object insieme al contenuto alternativo, anche senza data. |
+| `[html]` | `remove_embedded_elements` | `document: &mut Html`, `policy: &HtmlPolicy` | Scollega i sottoalberi iframe e object selezionati dalla policy. | `Vec<SanitiseAction>`. |
+| `remove_meta_refresh` | `true` | Rimuove i tag meta che chiedono al browser di ricaricare la pagina o di reindirizzare il visitatore. |
 | `[scripts]` | `allowed_sources` | `[]` | Autorizza script HTML esterni per URL HTTP/HTTPS assoluto. Confronta l'intero URL normalizzato, inclusi percorso e query, senza scaricare il file. |
 | `[scripts]` | `allowed_inline` | `[]` | Autorizza script HTML incorporati solo se il testo nel DOM coincide con una voce della lista, spazi compresi. |
 
@@ -81,7 +84,13 @@ refresh lasciando attive tutte le altre rimozioni basta un file con queste righe
 remove_meta_refresh = false
 ```
 
-Le due opzioni HTML sono indipendenti. Impostando `remove_event_handlers = false`
+Il motore rimuove prima i contenitori selezionati. Se un object contiene un iframe
+e sono attive entrambe le regole, il JSON registra solo `remove-object` con tutto
+il frammento originale. Se si conserva l'object, il motore può ancora rimuovere
+l'iframe e registrare `remove-iframe`. Disattivare una regola permette di conservare
+il relativo elemento senza verificare l'origine. Il controllo URL resta da integrare.
+
+Le quattro opzioni HTML sono indipendenti. Impostando `remove_event_handlers = false`
 si possono conservare attributi che eseguono JavaScript anche quando le liste
 degli script sono vuote. Queste liste riguardano solo gli elementi `<script>`.
 
@@ -107,7 +116,7 @@ già il contenuto HTML in memoria.
 1. Il core verifica la codifica UTF-8 e usa il parser HTML per costruire il
    **DOM**, la rappresentazione ad albero della pagina. Lavorare sul DOM permette
    di distinguere gli elementi, i loro attributi e il testo visibile.
-2. Il motore applica nell'ordine le regole sugli attributi evento, sugli script
+2. Dopo iframe e object, il motore applica nell'ordine le regole sugli attributi evento, sugli script
    e sui meta refresh. Per esempio, da `<button onclick="saluta()">Ciao</button>`
    può rimuovere il solo attributo e conservare il pulsante con il testo.
 3. Il core registra le modifiche e riconverte l'albero in HTML. Il parser può
@@ -225,7 +234,7 @@ Rende disponibili anche `SanitiseError` e `SanitiseReport` alla radice della cra
 
 ### [config.rs](src/config.rs)
 
-`Policy` contiene `html: HtmlPolicy` e `scripts: ScriptPolicy`. Nella sezione `[html]`, `remove_event_handlers` e `remove_meta_refresh` valgono entrambe `true` per impostazione predefinita. Con `false` si disattiva solo la rimozione corrispondente e il report omette quella azione.
+`Policy` contiene `html: HtmlPolicy` e `scripts: ScriptPolicy`. Nella sezione `[html]`, le quattro regole valgono tutte `true` per impostazione predefinita. Con `false` si disattiva solo la rimozione corrispondente e il report omette quella azione.
 `ScriptPolicy` contiene due `Vec<String>`: gli URL esterni autorizzati e i
 contenuti inline autorizzati. Il valore predefinito ha entrambe le liste vuote.
 
@@ -336,7 +345,7 @@ all'interno della crate.
 
 | Funzione | Parametri ricevuti | Cosa fa | Restituisce |
 |---|---|---|---|
-| `sanitise` — interna alla crate | `input: &[u8]`, `policy: &Policy` | Costruisce il DOM, rimuove gli event handler, applica la policy degli script, rimuove i meta refresh, raccoglie le azioni e serializza il DOM. | `Result<(Vec<u8>, SanitiseReport), SanitiseError>`. |
+| `sanitise` — interna alla crate | `input: &[u8]`, `policy: &Policy` | Costruisce il DOM, applica le regole per iframe e object, rimuove gli event handler, applica la policy degli script, rimuove i meta refresh, raccoglie le azioni e serializza il DOM. | `Result<(Vec<u8>, SanitiseReport), SanitiseError>`. |
 
 È l'implementazione a cui delega la funzione pubblica omonima in `lib.rs`.
 Un input non UTF-8 produce `SanitiseError::InvalidUtf8`; il motore non accede
@@ -351,6 +360,7 @@ azioni effettuate, non un nuovo documento.
 |---|---|---|---|
 | `remove_event_handlers` | `document: &mut Html` | Elimina gli attributi con prefisso `on`, ignorando il caso, e registra una modifica per ciascuno. | `Vec<SanitiseAction>`. |
 | `remove_disallowed_scripts` | `document: &mut Html`, `policy: &ScriptPolicy` | Rimuove gli script non autorizzati e il loro contenuto. Verifica gli esterni tramite `src` e gli inline tramite il testo; rimuove gli script non HTML, come SVG. | `Vec<SanitiseAction>`. |
+| `remove_embedded_elements` | `document: &mut Html`, `policy: &HtmlPolicy` | Scollega i sottoalberi iframe e object selezionati dalla policy. | `Vec<SanitiseAction>`. |
 | `remove_meta_refresh` | `document: &mut Html` | Rimuove tutti i meta refresh HTML, sia di ricaricamento sia di reindirizzamento, senza interpretare il ritardo o l'URL. | `Vec<SanitiseAction>`. |
 | `is_meta_refresh` — privata | `element: ElementRef` | Riconosce un meta HTML con `http-equiv` uguale a `refresh`, ignorando caso e spazi ASCII esterni. | `bool`. |
 | `is_script` — privata | `element: ElementRef` | Riconosce il nome locale `script`, anche in namespace diversi da HTML. | `bool`. |

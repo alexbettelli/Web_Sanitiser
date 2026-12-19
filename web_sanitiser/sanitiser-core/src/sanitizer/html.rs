@@ -7,8 +7,64 @@
 
 use scraper::{ElementRef, Html, Node};
 
-use crate::config::ScriptPolicy;
+use crate::config::{HtmlPolicy, ScriptPolicy};
 use crate::report::SanitiseAction;
+
+/// Verifica il nome del tag e il namespace HTML, distinguendolo da SVG e MathML.
+fn is_html_element(element: ElementRef<'_>, name: &str) -> bool {
+    let tag = element.value();
+    // L'identificatore del namespace non comporta alcuna richiesta HTTP.
+    let namespace: &str = tag.name.ns.as_ref();
+    namespace == "http://www.w3.org/1999/xhtml" && tag.name().eq_ignore_ascii_case(name)
+}
+
+/// Rimuove iframe e object HTML secondo la policy, senza scaricare risorse.
+pub fn remove_embedded_elements(document: &mut Html, policy: &HtmlPolicy) -> Vec<SanitiseAction> {
+    let rule_for = |element: ElementRef<'_>| {
+        if policy.remove_iframes && is_html_element(element, "iframe") {
+            Some("remove-iframe")
+        } else if policy.remove_objects && is_html_element(element, "object") {
+            Some("remove-object")
+        } else {
+            None
+        }
+    };
+
+    // Salviamo le posizioni prima di modificare il DOM. Se un object contiene
+    // un iframe e rimuoviamo entrambi, basta registrare il contenitore esterno.
+    let candidates: Vec<_> = document
+        .tree
+        .root()
+        .descendants()
+        .filter_map(ElementRef::wrap)
+        .filter_map(|element| {
+            let rule = rule_for(element)?;
+            if element
+                .ancestors()
+                .filter_map(ElementRef::wrap)
+                .any(|parent| rule_for(parent).is_some())
+            {
+                return None;
+            }
+            let action = SanitiseAction {
+                rule: rule.to_string(),
+                location: element_location(element),
+                original_fragment: element.html(),
+                replacement: String::new(),
+            };
+            Some((element.id(), action))
+        })
+        .collect();
+
+    let mut actions = Vec::new();
+    for (id, action) in candidates {
+        if let Some(mut node) = document.tree.get_mut(id) {
+            node.detach();
+            actions.push(action);
+        }
+    }
+    actions
+}
 
 /// Rimuove gli attributi il cui nome locale inizia con `on`, ignorando il caso.
 ///
@@ -210,9 +266,7 @@ pub fn remove_meta_refresh(document: &mut Html) -> Vec<SanitiseAction> {
 /// attributo omonimo su un altro tipo di elemento non provoca la sua rimozione.
 fn is_meta_refresh(element: ElementRef<'_>) -> bool {
     let tag = element.value();
-    let namespace: &str = tag.name.ns.as_ref();
-
-    if namespace != "http://www.w3.org/1999/xhtml" || !tag.name().eq_ignore_ascii_case("meta") {
+    if !is_html_element(element, "meta") {
         return false;
     }
 
@@ -238,14 +292,8 @@ fn is_script(element: ElementRef<'_>) -> bool {
 /// Non rimuove nodi: remove_disallowed_scripts userà questa risposta per farlo.
 /// Controlla prima la famiglia dell'elemento, poi src oppure il contenuto inline.
 fn is_allowed_script(element: ElementRef<'_>, policy: &ScriptPolicy) -> bool {
-    // name.ns identifica il namespace, cioè la famiglia del tag (HTML, SVG, ...).
-    // as_ref permette di leggerne il nome come &str.
-    let namespace: &str = element.value().name.ns.as_ref();
-    // Questa stringa è l'identificatore convenzionale del namespace HTML:
-    // non è l'URL dello script, non avvia una richiesta HTTP e non controlla
-    // se src usa HTTP o HTTPS. In questa versione autorizziamo solo script HTML;
-    // gli script SVG hanno caratteristiche diverse e vengono rifiutati.
-    if namespace != "http://www.w3.org/1999/xhtml" {
+    // Solo gli script HTML possono essere autorizzati. Gli script SVG vengono rimossi.
+    if !is_html_element(element, "script") {
         return false;
     }
 

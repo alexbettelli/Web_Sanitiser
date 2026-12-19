@@ -342,3 +342,24 @@ fn saves_beside_the_input_when_called_from_another_directory() -> Result<(), Box
     assert_eq!(fs::read_dir(&working_directory.root)?.count(), 0);
     Ok(())
 }
+
+#[test]
+fn reports_removed_embedded_elements_with_original_positions() -> Result<(), Box<dyn Error>> {
+    let files = TestFiles::new()?;
+    files.write("index.html", b"<iframe src='a'></iframe><iframe src='b'></iframe><object><script>test()</script></object>")?;
+    let result = files.run(&["index.html"])?;
+    assert!(result.status.success());
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(files.root.join("index.json"))?)?;
+    let actions = report["actions"].as_array().unwrap();
+    assert_eq!(actions.len(), 3);
+    assert_eq!(actions[1]["rule"], "remove-iframe");
+    assert_eq!(actions[1]["location"], "/html[1]/body[1]/iframe[2]");
+    assert_eq!(actions[2]["rule"], "remove-object");
+    assert_eq!(
+        actions[2]["original_fragment"],
+        "<object><script>test()</script></object>"
+    );
+    assert_eq!(actions[2]["replacement"], "");
+    Ok(())
+}

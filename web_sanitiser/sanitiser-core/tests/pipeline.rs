@@ -12,7 +12,11 @@ fn sanitises_html_and_reports_each_applied_rule() {
     assert!(!output.contains("<script"));
     assert!(!output.contains("http-equiv=\"refresh\""));
     assert_eq!(report.actions.len(), 3);
-    for rule in ["remove-event-handler", "remove-disallowed-script", "remove-meta-refresh"] {
+    for rule in [
+        "remove-event-handler",
+        "remove-disallowed-script",
+        "remove-meta-refresh",
+    ] {
         assert!(report.actions.iter().any(|action| action.rule == rule));
     }
 }
@@ -73,4 +77,46 @@ fn returns_error_for_invalid_utf8() {
         sanitise(b"<p>\xff</p>", &Policy::default()),
         Err(SanitiseError::InvalidUtf8(_))
     ));
+}
+
+#[test]
+fn embedded_elements_follow_independent_html_rules() {
+    let input =
+        b"<OBJECT data='a'><iframe srcdoc='test'></iframe></OBJECT><iframe></iframe><p>OK</p>";
+    for (config, objects, frames, rules) in [
+        ("", 0, 0, vec!["remove-object", "remove-iframe"]),
+        (
+            "[html]\nremove_objects = false",
+            1,
+            0,
+            vec!["remove-iframe", "remove-iframe"],
+        ),
+        (
+            "[html]\nremove_iframes = false",
+            0,
+            1,
+            vec!["remove-object"],
+        ),
+        (
+            "[html]\nremove_iframes = false\nremove_objects = false",
+            1,
+            2,
+            vec![],
+        ),
+    ] {
+        let policy = Policy::from_toml(config).unwrap();
+        let (output, report) = sanitise(input, &policy).unwrap();
+        let html = String::from_utf8(output).unwrap();
+        assert!(html.contains("<p>OK</p>"));
+        assert_eq!(html.matches("<object").count(), objects);
+        assert_eq!(html.matches("<iframe").count(), frames);
+        assert_eq!(
+            report
+                .actions
+                .iter()
+                .map(|a| a.rule.as_str())
+                .collect::<Vec<_>>(),
+            rules
+        );
+    }
 }
