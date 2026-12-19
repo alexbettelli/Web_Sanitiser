@@ -5,7 +5,27 @@ use url::Url;
 #[derive(Default, Debug, Clone, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Policy {
+    pub html: HtmlPolicy,
     pub scripts: ScriptPolicy,
+}
+
+/// Regole applicate agli elementi e agli attributi del DOM.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HtmlPolicy {
+    pub remove_event_handlers: bool,
+    pub remove_meta_refresh: bool,
+}
+
+// Manteniamo attive entrambe le rimozioni anche se nel TOML manca
+// l'intera sezione [html] oppure una sola delle due opzioni.
+impl Default for HtmlPolicy {
+    fn default() -> Self {
+        Self {
+            remove_event_handlers: true,
+            remove_meta_refresh: true,
+        }
+    }
 }
 
 impl Policy {

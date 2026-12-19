@@ -15,9 +15,15 @@ pub(crate) fn sanitise(
     let mut document = parse_html(input)?;
     let mut report = SanitiseReport::default();
 
-    report.actions.extend(remove_event_handlers(&mut document));
-    report.actions.extend(remove_disallowed_scripts(&mut document, &policy.scripts));
-    report.actions.extend(remove_meta_refresh(&mut document));
+    if policy.html.remove_event_handlers {
+        report.actions.extend(remove_event_handlers(&mut document));
+    }
+    report
+        .actions
+        .extend(remove_disallowed_scripts(&mut document, &policy.scripts));
+    if policy.html.remove_meta_refresh {
+        report.actions.extend(remove_meta_refresh(&mut document));
+    }
 
     Ok((serialize_html(&document), report))
 }

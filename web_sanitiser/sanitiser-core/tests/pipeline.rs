@@ -18,6 +18,34 @@ fn sanitises_html_and_reports_each_applied_rule() {
 }
 
 #[test]
+fn html_rules_are_independent_and_default_to_enabled() {
+    let input = b"<meta http-equiv='refresh' content='0'><button onclick='test()'>OK</button>";
+    for (config, handlers, refresh) in [
+        ("[scripts]", true, true),
+        ("[html]\nremove_event_handlers = false", false, true),
+        ("[html]\nremove_meta_refresh = false", true, false),
+        (
+            "[html]\nremove_event_handlers = false\nremove_meta_refresh = false",
+            false,
+            false,
+        ),
+    ] {
+        let policy = Policy::from_toml(config).unwrap();
+        let (output, report) = sanitise(input, &policy).unwrap();
+        let html = String::from_utf8(output).unwrap();
+        assert_eq!(html.contains("onclick"), !handlers);
+        assert_eq!(html.contains("http-equiv=\"refresh\""), !refresh);
+        assert_eq!(report.actions.len(), handlers as usize + refresh as usize);
+        for (rule, enabled) in [
+            ("remove-event-handler", handlers),
+            ("remove-meta-refresh", refresh),
+        ] {
+            assert_eq!(report.actions.iter().any(|a| a.rule == rule), enabled);
+        }
+    }
+}
+
+#[test]
 fn respects_script_policy_and_removes_handlers_on_allowed_scripts() {
     let policy = Policy::from_toml("[scripts]\nallowed_inline = ['trusted()']").unwrap();
     let input = b"<script onload='evil()'>trusted()</script><script>evil()</script>";

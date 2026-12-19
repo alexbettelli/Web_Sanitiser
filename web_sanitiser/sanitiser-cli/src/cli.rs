@@ -13,7 +13,7 @@ use clap::Parser;
                   Nelle directory cerca ricorsivamente gli HTML, esclusi i file .cleaned.html. Gli URL non sono ancora supportati."
 )]
 pub(crate) struct Args {
-    /// File TOML con le regole per gli script. Senza --config tutti gli script vengono rimossi.
+    /// File TOML con le regole HTML e le autorizzazioni per gli script.
     #[arg(long, value_name = "FILE")]
     pub(crate) config: Option<std::path::PathBuf>,
 

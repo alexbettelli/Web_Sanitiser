@@ -1,6 +1,12 @@
 # Esempio di utilizzo: cargo run -- --config policy.example.toml pagina.html
 # Policy::default() usa liste vuote e rimuove tutti gli script.
 
+[html]
+# Con false gli attributi come onclick e onerror possono eseguire JavaScript.
+remove_event_handlers = true
+# Con false la pagina può aggiornarsi o reindirizzare il browser automaticamente.
+remove_meta_refresh = true
+
 [scripts]
 # Autorizza soltanto questi URL completi, senza scaricare le risorse.
 allowed_sources = ["https://cdn.example/assets/app.js?v=1"]
