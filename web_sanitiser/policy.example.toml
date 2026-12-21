@@ -1,5 +1,15 @@
-# Esempio per Policy::from_toml: la CLI non carica ancora questo file.
+# Esempio di utilizzo: cargo run -- --config policy.example.toml pagina.html
 # Policy::default() usa liste vuote e rimuove tutti gli script.
+
+[html]
+# Con false gli attributi come onclick e onerror possono eseguire JavaScript.
+remove_event_handlers = true
+# Con false la pagina può aggiornarsi o reindirizzare il browser automaticamente.
+remove_meta_refresh = true
+# Rimuove gli elementi insieme al loro contenuto, anche senza src o data.
+# Con false l'elemento può rimanere senza verifica dell'origine.
+remove_iframes = true
+remove_objects = true
 
 [scripts]
 # Autorizza soltanto questi URL completi, senza scaricare le risorse.

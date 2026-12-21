@@ -1,41 +1,144 @@
-# readme interno
+# Web Sanitiser — Guida interna
 
 ## A che punto è il progetto
 
-Al momento il programma può ricevere dalla riga di comando:
+Web Sanitiser elabora pagine HTML locali e produce una copia della pagina e un
+report delle modifiche. Chi lo usa può scegliere quali regole applicare tramite
+una **policy**, cioè un insieme di impostazioni che il programma consulta durante
+l'elaborazione. Si può quindi cambiare il comportamento senza ricompilare Rust.
 
-- file HTML locali (`.html`, `.htm`, `.xhtml`): li legge, applica le regole
-  disponibili, salva HTML e report JSON e mostra il numero di azioni;
-- directory: sanitizza gli HTML anche nelle sottocartelle, ignorando gli altri
-  tipi di file e gli output con suffisso `.cleaned.html`;
-- URL HTTP/HTTPS, anche tramite un file che ne contiene una lista: li
-  riconosce, ma segnala che download ed elaborazione non sono ancora supportati.
+### Quali input accetta la CLI?
 
-La CLI salva i risultati **accanto al file originale**:
+Si possono passare più percorsi nello stesso comando. La CLI li elabora in
+sequenza e si ferma al primo errore. I risultati già salvati restano disponibili.
 
-- `pagina.html` → `pagina.cleaned.html`, con l'HTML elaborato;
-- `pagina.html` → `pagina.json`, con il report delle azioni.
+- **File HTML** (`.html`, `.htm`, `.xhtml`). Il programma legge il contenuto
+  in UTF-8. Se si indica direttamente un file di tipo diverso, la CLI segnala
+  l'errore per evitare che un input esplicito venga ignorato in silenzio.
+- **Directory**. La scansione visita anche le sottocartelle. In un sito è normale
+  trovare CSS, immagini e JavaScript accanto alle pagine, quindi la CLI seleziona
+  solo gli HTML. Esclude anche i nomi che terminano in `.cleaned.html` per evitare
+  di elaborare di nuovo le copie prodotte dal programma.
+- **URL HTTP/HTTPS e liste di URL**. Il programma li riconosce, ma si ferma
+  segnalando che il download e l'elaborazione remota sono ancora da implementare.
 
-I file originali rimangono invariati. Se un output esiste già, il comando
-si ferma senza sovrascriverlo. URL, file non HTML passati direttamente ed errori di
-lettura, codifica o scrittura terminano l'esecuzione con un codice diverso da zero.
+### Come si sceglie la configurazione?
 
-**Come viene elaborato un file HTML?** La CLI usa il core per eseguire questi
-passaggi; le stesse funzioni restano disponibili agli altri chiamanti della libreria:
+Gli esempi si eseguono dalla cartella `web_sanitiser/`. Sostituire `pagina.html`
+con il percorso di un file esistente. I due comandi sono alternativi perché
+scrivono gli stessi file di output.
 
-1. Leggere il file come sequenza di **byte**, cioè i dati con cui è già
-   memorizzato. Non si tratta di una trasformazione speciale in bit.
-2. Interpretare i byte come HTML in UTF-8 e costruire il **DOM**, una
-   rappresentazione ad albero della pagina.
-3. Applicare al DOM le regole disponibili: rimozione degli event handler,
-   degli script non autorizzati e dei meta refresh. Ogni regola restituisce
-   le azioni che descrivono le modifiche effettuate.
-4. Convertire il DOM risultante in byte HTML.
-5. Salvare dalla CLI i byte HTML e il report JSON nei rispettivi file.
+**Configurazione predefinita**
 
-**Cosa manca?** La CLI usa ancora la policy predefinita. Restano da aggiungere
-il caricamento della policy da file, l'elaborazione di directory e risorse
-remote e gli altri controlli previsti dal progetto.
+```powershell
+cargo run -- pagina.html
+```
+
+Senza `--config`, la CLI chiama `Policy::default()`. I valori sono definiti
+in [config.rs](src/config.rs). Non serve preparare alcun file e la presenza di
+`policy.example.toml` nella cartella non cambia il risultato. Il programma rimuove
+iframe, object, attributi evento, meta refresh e tutti gli script. In questo modo chi avvia
+il programma per la prima volta deve autorizzare esplicitamente gli script che
+vuole conservare.
+
+**Configurazione personalizzata**
+
+```powershell
+cargo run -- --config policy.example.toml pagina.html
+```
+
+Dopo `--config` si indica il percorso di un file di testo già scritto in formato
+**TOML**. Si può usare [policy.example.toml](../policy.example.toml) oppure
+preparare un proprio file. La CLI lo legge una sola volta e passa il testo a
+`Policy::from_toml()`. Tutti gli input dello stesso comando, comprese le pagine
+nelle sottocartelle, ricevono così le stesse regole.
+
+La consegna richiede che le regole siano configurabili da file e lascia libera
+la scelta del formato. Abbiamo scelto TOML perché permette di raggruppare le
+opzioni in sezioni, commentarle accanto ai valori ed esprimere direttamente
+booleani e liste. In Rust, `toml` e Serde traducono questi valori nelle strutture
+`HtmlPolicy` e `ScriptPolicy`. La CLI attuale non supporta XML.
+
+Se il file indicato è illeggibile, la sintassi è errata, un valore ha il tipo
+sbagliato o una chiave è sconosciuta, la CLI segnala l'errore prima di creare
+output. Questo evita che un refuso faccia applicare regole diverse da quelle
+richieste senza avvertire l'utente.
+
+### Quali regole si possono configurare?
+
+| Sezione | Chiave | Valore predefinito | Effetto |
+|---|---|---|---|
+| `[html]` | `remove_event_handlers` | `true` | Rimuove gli attributi il cui nome inizia con `on`, come `onclick` e `onerror`, indipendentemente dal codice contenuto. |
+| `[html]` | `remove_iframes` | `true` | Elimina gli iframe, anche con srcdoc o senza src. |
+| `[html]` | `remove_objects` | `true` | Elimina gli object insieme al contenuto alternativo, anche senza data. |
+| `[html]` | `remove_embedded_elements` | `document: &mut Html`, `policy: &HtmlPolicy` | Scollega i sottoalberi iframe e object selezionati dalla policy. | `Vec<SanitiseAction>`. |
+| `remove_meta_refresh` | `true` | Rimuove i tag meta che chiedono al browser di ricaricare la pagina o di reindirizzare il visitatore. |
+| `[scripts]` | `allowed_sources` | `[]` | Autorizza script HTML esterni per URL HTTP/HTTPS assoluto. Confronta l'intero URL normalizzato, inclusi percorso e query, senza scaricare il file. |
+| `[scripts]` | `allowed_inline` | `[]` | Autorizza script HTML incorporati solo se il testo nel DOM coincide con una voce della lista, spazi compresi. |
+
+**Le opzioni omesse mantengono il valore predefinito.** Per conservare i meta
+refresh lasciando attive tutte le altre rimozioni basta un file con queste righe.
+
+```toml
+[html]
+remove_meta_refresh = false
+```
+
+Il motore rimuove prima i contenitori selezionati. Se un object contiene un iframe
+e sono attive entrambe le regole, il JSON registra solo `remove-object` con tutto
+il frammento originale. Se si conserva l'object, il motore può ancora rimuovere
+l'iframe e registrare `remove-iframe`. Disattivare una regola permette di conservare
+il relativo elemento senza verificare l'origine. Il controllo URL resta da integrare.
+
+Le quattro opzioni HTML sono indipendenti. Impostando `remove_event_handlers = false`
+si possono conservare attributi che eseguono JavaScript anche quando le liste
+degli script sono vuote. Queste liste riguardano solo gli elementi `<script>`.
+
+Il file di esempio incluso nel progetto mostra un altro caso. Autorizza un URL
+esterno e il testo inline `window.appReady = true;`. Su una pagina con questi
+due elementi si può osservare la differenza tra le due modalità.
+
+```html
+<script>window.appReady = true;</script>
+<script>window.altro = true;</script>
+```
+
+Senza `--config` vengono rimossi entrambi gli script. Con `--config policy.example.toml`
+rimane il primo e il report registra solo la rimozione del secondo.
+
+### Come viene elaborata una pagina?
+
+La CLI gestisce i percorsi e i file. Il core riceve i byte della pagina e la
+policy e restituisce l'HTML elaborato insieme alle azioni effettuate. Questa
+separazione permette di riutilizzare la libreria anche in un programma che ha
+già il contenuto HTML in memoria.
+
+1. Il core verifica la codifica UTF-8 e usa il parser HTML per costruire il
+   **DOM**, la rappresentazione ad albero della pagina. Lavorare sul DOM permette
+   di distinguere gli elementi, i loro attributi e il testo visibile.
+2. Dopo iframe e object, il motore applica nell'ordine le regole sugli attributi evento, sugli script
+   e sui meta refresh. Per esempio, da `<button onclick="saluta()">Ciao</button>`
+   può rimuovere il solo attributo e conservare il pulsante con il testo.
+3. Il core registra le modifiche e riconverte l'albero in HTML. Il parser può
+   normalizzare la struttura della pagina, quindi la formattazione può cambiare
+   anche quando nessuna regola ha rimosso contenuti.
+
+### Dove finiscono i risultati?
+
+Per ogni `pagina.html` la CLI salva due file **accanto all'originale**.
+Questo mantiene i risultati nella rispettiva sottocartella anche quando il sito
+contiene più pagine con lo stesso nome.
+
+- `pagina.cleaned.html` contiene la pagina elaborata. L'originale resta invariato
+  e si può confrontare con il risultato.
+- `pagina.json` riporta il percorso di input, lo stato e le azioni. Per ogni
+  modifica indica la regola, la posizione nel DOM, il frammento originale e la
+  sostituzione. Lo stato `clean` indica zero modifiche con la policy scelta.
+  Lo stato `sanitized` indica che almeno una regola è intervenuta.
+
+Se uno dei due output esiste già, la CLI si ferma senza sovrascriverlo.
+Per confrontare due configurazioni sullo stesso documento, usare due copie
+dell'originale con nomi diversi.
 
 ## Struttura attuale del progetto
 
@@ -115,7 +218,7 @@ Questi file non definiscono funzioni Rust.
 | `sanitiser-core/Cargo.toml` | Configura la libreria `sanitiser-core` e le sue dipendenze. |
 | `sanitiser-cli/Cargo.toml` | Configura il programma `web-sanitizer` e la dipendenza dal core. |
 | I due `Cargo.lock` nelle cartelle delle crate | Lockfile presenti nelle singole cartelle; per i comandi del workspace viene usato quello in `web_sanitiser/`. |
-| `web_sanitiser/policy.example.toml` | Esempio di allow-list degli script: `allowed_sources` e `allowed_inline`. La CLI non lo carica ancora. |
+| `web_sanitiser/policy.example.toml` | Esempio di regole HTML e allow-list degli script. Si carica con `--config policy.example.toml`. |
 | `sanitiser-core/readme interno.md` | Questo documento: stato attuale e mappa dei file e delle funzioni. |
 
 ## Libreria: `sanitiser-core/src/`
@@ -131,7 +234,7 @@ Rende disponibili anche `SanitiseError` e `SanitiseReport` alla radice della cra
 
 ### [config.rs](src/config.rs)
 
-Definisce `Policy`, che oggi contiene soltanto `scripts: ScriptPolicy`.
+`Policy` contiene `html: HtmlPolicy` e `scripts: ScriptPolicy`. Nella sezione `[html]`, le quattro regole valgono tutte `true` per impostazione predefinita. Con `false` si disattiva solo la rimozione corrispondente e il report omette quella azione.
 `ScriptPolicy` contiene due `Vec<String>`: gli URL esterni autorizzati e i
 contenuti inline autorizzati. Il valore predefinito ha entrambe le liste vuote.
 
@@ -242,7 +345,7 @@ all'interno della crate.
 
 | Funzione | Parametri ricevuti | Cosa fa | Restituisce |
 |---|---|---|---|
-| `sanitise` — interna alla crate | `input: &[u8]`, `policy: &Policy` | Costruisce il DOM, rimuove gli event handler, applica la policy degli script, rimuove i meta refresh, raccoglie le azioni e serializza il DOM. | `Result<(Vec<u8>, SanitiseReport), SanitiseError>`. |
+| `sanitise` — interna alla crate | `input: &[u8]`, `policy: &Policy` | Costruisce il DOM, applica le regole per iframe e object, rimuove gli event handler, applica la policy degli script, rimuove i meta refresh, raccoglie le azioni e serializza il DOM. | `Result<(Vec<u8>, SanitiseReport), SanitiseError>`. |
 
 È l'implementazione a cui delega la funzione pubblica omonima in `lib.rs`.
 Un input non UTF-8 produce `SanitiseError::InvalidUtf8`; il motore non accede
@@ -257,6 +360,7 @@ azioni effettuate, non un nuovo documento.
 |---|---|---|---|
 | `remove_event_handlers` | `document: &mut Html` | Elimina gli attributi con prefisso `on`, ignorando il caso, e registra una modifica per ciascuno. | `Vec<SanitiseAction>`. |
 | `remove_disallowed_scripts` | `document: &mut Html`, `policy: &ScriptPolicy` | Rimuove gli script non autorizzati e il loro contenuto. Verifica gli esterni tramite `src` e gli inline tramite il testo; rimuove gli script non HTML, come SVG. | `Vec<SanitiseAction>`. |
+| `remove_embedded_elements` | `document: &mut Html`, `policy: &HtmlPolicy` | Scollega i sottoalberi iframe e object selezionati dalla policy. | `Vec<SanitiseAction>`. |
 | `remove_meta_refresh` | `document: &mut Html` | Rimuove tutti i meta refresh HTML, sia di ricaricamento sia di reindirizzamento, senza interpretare il ritardo o l'URL. | `Vec<SanitiseAction>`. |
 | `is_meta_refresh` — privata | `element: ElementRef` | Riconosce un meta HTML con `http-equiv` uguale a `refresh`, ignorando caso e spazi ASCII esterni. | `bool`. |
 | `is_script` — privata | `element: ElementRef` | Riconosce il nome locale `script`, anche in namespace diversi da HTML. | `bool`. |
@@ -273,7 +377,7 @@ report derivano dal DOM e possono differire dalla formattazione del file origina
 
 | Funzione | Parametri ricevuti | Cosa fa | Restituisce |
 |---|---|---|---|
-| `main` | Nessun parametro Rust esplicito; legge gli argomenti tramite `Args::parse()` | Risolve gli input, crea una policy predefinita e, per ogni file HTML, chiama `single_file`, `read_file`, `sanitise` e `save_results`. Mostra le azioni e i percorsi degli output. | `anyhow::Result<()>`: `Ok(())` al termine, oppure un errore contestualizzato. |
+| `main` | Nessun parametro Rust esplicito; legge gli argomenti tramite `Args::parse()` | Risolve gli input, carica la policy indicata o usa quella predefinita e, per ogni file HTML, chiama `single_file`, `read_file`, `sanitise` e `save_results`. Mostra le azioni e i percorsi degli output. | `anyhow::Result<()>`: `Ok(())` al termine, oppure un errore contestualizzato. |
 
 I file sono elaborati in sequenza e il primo errore interrompe il batch.
 Per le directory, `walk_directory` raccoglie i percorsi e `process_html`
@@ -287,7 +391,7 @@ Non contiene funzioni scritte manualmente.
 `Args::parse()` viene generata da `derive(clap::Parser)`: legge gli
 argomenti del processo e restituisce `Args`. Per `--help` mostra la guida;
 se mancano gli input o gli argomenti sono errati termina con un errore
-di utilizzo. `--config`, `--output` e `--fetch` non sono ancora presenti.
+di utilizzo. `--output` e `--fetch` non sono ancora presenti.
 
 ### [output.rs](../sanitiser-cli/src/output.rs)
 

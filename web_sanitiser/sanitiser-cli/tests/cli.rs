@@ -44,6 +44,45 @@ impl Drop for TestFiles {
 }
 
 #[test]
+fn applies_config_to_files_and_directories() -> Result<(), Box<dyn Error>> {
+    let files = TestFiles::new()?;
+    files.write("mia policy.toml", b"[scripts]\nallowed_inline = ['ok()']")?;
+    fs::create_dir(files.root.join("pages"))?;
+    for path in ["index.html", "pages/test.html"] {
+        files.write(path, b"<script>ok()</script><script>other()</script>")?;
+    }
+
+    let result = files.run(&["--config", "mia policy.toml", "index.html", "pages"])?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    for path in ["index.cleaned.html", "pages/test.cleaned.html"] {
+        let html = fs::read_to_string(files.root.join(path))?;
+        assert!(html.contains("<script>ok()</script>"));
+        assert!(!html.contains("other()"));
+    }
+    Ok(())
+}
+
+#[test]
+fn rejects_missing_or_invalid_config_before_writing_outputs() -> Result<(), Box<dyn Error>> {
+    let files = TestFiles::new()?;
+    files.write("index.html", b"<p>Test</p>")?;
+    files.write("invalid.toml", b"[scripts")?;
+    files.write("unknown.toml", b"[scripts]\nunknown = true")?;
+    for path in ["missing.toml", "invalid.toml", "unknown.toml"] {
+        let result = files.run(&["--config", path, "index.html"])?;
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains(path));
+        assert!(!files.root.join("index.cleaned.html").exists());
+        assert!(!files.root.join("index.json").exists());
+    }
+    Ok(())
+}
+
+#[test]
 fn applies_all_rules_and_saves_html_and_json() -> Result<(), Box<dyn Error>> {
     let files = TestFiles::new()?;
     let input = b"<meta http-equiv='refresh' content='0'><button onclick='evil()'>Premi</button><script>evil()</script>";
@@ -301,5 +340,26 @@ fn saves_beside_the_input_when_called_from_another_directory() -> Result<(), Box
     assert!(files.root.join("pagina.cleaned.html").is_file());
     assert!(files.root.join("pagina.json").is_file());
     assert_eq!(fs::read_dir(&working_directory.root)?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn reports_removed_embedded_elements_with_original_positions() -> Result<(), Box<dyn Error>> {
+    let files = TestFiles::new()?;
+    files.write("index.html", b"<iframe src='a'></iframe><iframe src='b'></iframe><object><script>test()</script></object>")?;
+    let result = files.run(&["index.html"])?;
+    assert!(result.status.success());
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(files.root.join("index.json"))?)?;
+    let actions = report["actions"].as_array().unwrap();
+    assert_eq!(actions.len(), 3);
+    assert_eq!(actions[1]["rule"], "remove-iframe");
+    assert_eq!(actions[1]["location"], "/html[1]/body[1]/iframe[2]");
+    assert_eq!(actions[2]["rule"], "remove-object");
+    assert_eq!(
+        actions[2]["original_fragment"],
+        "<object><script>test()</script></object>"
+    );
+    assert_eq!(actions[2]["replacement"], "");
     Ok(())
 }
