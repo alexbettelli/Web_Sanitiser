@@ -80,6 +80,26 @@ fn returns_error_for_invalid_utf8() {
 }
 
 #[test]
+fn trusted_origins_exempt_only_matching_embedded_elements() {
+    let policy = Policy::from_toml("[urls]\ntrusted_origins = ['https://video.example']").unwrap();
+    let input = br#"
+        <iframe src="https://video.example:443/lesson" onload="test()"></iframe>
+        <object data="https://video.example/file.pdf"></object>
+        <iframe src="http://video.example/lesson"></iframe>
+        <object data="https://video.example:8080/file.pdf"></object>
+        <iframe src="https://video.example" srcdoc="inline"></iframe>
+        <object data="/file.pdf"></object>"#;
+    let (output, report) = sanitise(input, &policy).unwrap();
+    let html = String::from_utf8(output).unwrap();
+    assert_eq!(html.matches("<iframe").count(), 1);
+    assert_eq!(html.matches("<object").count(), 1);
+    assert!(html.contains("https://video.example:443/lesson"));
+    assert!(html.contains("https://video.example/file.pdf"));
+    assert!(!html.contains("onload"));
+    assert_eq!(report.actions.len(), 5);
+}
+
+#[test]
 fn embedded_elements_follow_independent_html_rules() {
     let input =
         b"<OBJECT data='a'><iframe srcdoc='test'></iframe></OBJECT><iframe></iframe><p>OK</p>";
