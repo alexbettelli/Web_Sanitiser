@@ -35,7 +35,7 @@ cargo run -- pagina.html
 ```
 
 Senza `--config`, la CLI chiama `Policy::default()`. I valori sono definiti
-in [config.rs](src/config.rs). Non serve preparare alcun file e la presenza di
+in [policy/mod.rs](src/policy/mod.rs). Non serve preparare alcun file e la presenza di
 `policy.example.toml` nella cartella non cambia il risultato. Il programma rimuove
 iframe, object, attributi evento, meta refresh e tutti gli script. In questo modo chi avvia
 il programma per la prima volta deve autorizzare esplicitamente gli script che
@@ -166,7 +166,12 @@ Web_Sanitiser/
     │   ├── readme interno.md
     │   ├── src/
     │   │   ├── lib.rs
-    │   │   ├── config.rs
+    │   │   ├── policy/
+    │   │   │   ├── mod.rs
+    │   │   │   ├── html.rs
+    │   │   │   ├── scripts.rs
+    │   │   │   ├── urls.rs
+    │   │   │   └── tests.rs
     │   │   ├── error.rs
     │   │   ├── report.rs
     │   │   ├── input/
@@ -237,9 +242,9 @@ Rende disponibili anche `SanitiseError` e `SanitiseReport` alla radice della cra
 |---|---|---|---|
 | `sanitise` | `input: &[u8]`, `policy: &Policy` | Passa HTML e policy al motore interno. Il chiamante si occupa di leggere e salvare i file. | `Result<(Vec<u8>, SanitiseReport), SanitiseError>`: byte HTML elaborati e report, oppure un errore. |
 
-### [config.rs](src/config.rs)
+### [policy/mod.rs](src/policy/mod.rs)
 
-`Policy` contiene `html: HtmlPolicy` e `scripts: ScriptPolicy`. Nella sezione `[html]`, le quattro regole valgono tutte `true` per impostazione predefinita. Con `false` si disattiva solo la rimozione corrispondente e il report omette quella azione.
+`Policy` riunisce [HtmlPolicy](src/policy/html.rs), [ScriptPolicy](src/policy/scripts.rs) e [UrlPolicy](src/policy/urls.rs). Il modulo `policy` è disponibile anche come `config` per mantenere validi gli import esistenti. Nella sezione `[html]`, le quattro regole valgono tutte `true` per impostazione predefinita. Con `false` si disattiva solo la rimozione corrispondente e il report omette quella azione.
 `ScriptPolicy` contiene due `Vec<String>`: gli URL esterni autorizzati e i
 contenuti inline autorizzati. Il valore predefinito ha entrambe le liste vuote.
 
@@ -425,7 +430,7 @@ input e verificano il risultato con asserzioni. I test sotto `src/` sono
 raccolti in moduli `tests`; quelli sotto `tests/` verificano le API pubbliche
 o il programma eseguito come processo.
 
-### Test in [src/config.rs](src/config.rs)
+### Test in [src/policy/tests.rs](src/policy/tests.rs)
 
 Queste funzioni restituiscono `()` e falliscono se un'asserzione non è soddisfatta.
 
