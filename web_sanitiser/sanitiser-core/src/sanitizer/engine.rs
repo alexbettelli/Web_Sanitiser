@@ -20,7 +20,7 @@ pub(crate) fn sanitise(
     if policy.html.remove_iframes || policy.html.remove_objects {
         report
             .actions
-            .extend(remove_embedded_elements(&mut document, &policy.html));
+            .extend(remove_embedded_elements(&mut document, policy));
     }
     if policy.html.remove_event_handlers {
         report.actions.extend(remove_event_handlers(&mut document));

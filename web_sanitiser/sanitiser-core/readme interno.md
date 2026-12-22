@@ -71,7 +71,7 @@ richieste senza avvertire l'utente.
 | `[html]` | `remove_event_handlers` | `true` | Rimuove gli attributi il cui nome inizia con `on`, come `onclick` e `onerror`, indipendentemente dal codice contenuto. |
 | `[html]` | `remove_iframes` | `true` | Elimina gli iframe, anche con srcdoc o senza src. |
 | `[html]` | `remove_objects` | `true` | Elimina gli object insieme al contenuto alternativo, anche senza data. |
-| `[html]` | `remove_embedded_elements` | `document: &mut Html`, `policy: &HtmlPolicy` | Scollega i sottoalberi iframe e object selezionati dalla policy. | `Vec<SanitiseAction>`. |
+| `[urls]` | `trusted_origins` | `[]` | Eccezioni alla rimozione di iframe e object per schema, host e porta. |
 | `remove_meta_refresh` | `true` | Rimuove i tag meta che chiedono al browser di ricaricare la pagina o di reindirizzare il visitatore. |
 | `[scripts]` | `allowed_sources` | `[]` | Autorizza script HTML esterni per URL HTTP/HTTPS assoluto. Confronta l'intero URL normalizzato, inclusi percorso e query, senza scaricare il file. |
 | `[scripts]` | `allowed_inline` | `[]` | Autorizza script HTML incorporati solo se il testo nel DOM coincide con una voce della lista, spazi compresi. |
@@ -88,7 +88,12 @@ Il motore rimuove prima i contenitori selezionati. Se un object contiene un ifra
 e sono attive entrambe le regole, il JSON registra solo `remove-object` con tutto
 il frammento originale. Se si conserva l'object, il motore può ancora rimuovere
 l'iframe e registrare `remove-iframe`. Disattivare una regola permette di conservare
-il relativo elemento senza verificare l'origine. Il controllo URL resta da integrare.
+il relativo elemento senza verificare l'origine.
+Con la rimozione attiva, `trusted_origins = ["https://video.example"]` nella
+sezione `[urls]` conserva gli iframe con `src` e gli object con `data` di quella
+origine. Il percorso può cambiare. URL relativi, mancanti o non validi non
+fanno eccezione. Gli iframe con `srcdoc` vengono rimossi anche se indicano
+un `src` attendibile, perché il browser usa il contenuto incorporato.
 
 Le quattro opzioni HTML sono indipendenti. Impostando `remove_event_handlers = false`
 si possono conservare attributi che eseguono JavaScript anche quando le liste
@@ -243,7 +248,7 @@ contenuti inline autorizzati. Il valore predefinito ha entrambe le liste vuote.
 | `Policy::from_toml` | `input: &str`, testo TOML già letto | Deserializza il testo nella policy; rifiuta sintassi, tipi e campi sconosciuti non validi. Non apre file. | `Result<Policy, toml::de::Error>`. |
 | `ScriptPolicy::allows_source` | `&self`, `source: &str` | Verifica un URL di script rispetto alla lista degli URL completi normalizzati, inclusi percorso e query. Non scarica lo script. | `bool`: URL autorizzato oppure no. |
 | `ScriptPolicy::allows_inline` | `&self`, `content: &str` | Confronta il contenuto con le voci inline esatte; anche gli spazi contano. | `bool`. |
-| `parse_script_url` — privata | `value: &str` | Interpreta URL con forma esplicita `://` e accetta soltanto HTTP/HTTPS senza credenziali. | `Option<Url>`: URL accettato oppure `None`. |
+| `parse_http_url` — interna alla crate | `value: &str` | Interpreta URL con forma esplicita `://` e accetta soltanto HTTP/HTTPS senza credenziali. | `Option<Url>`: URL accettato oppure `None`. |
 
 `Policy::default()` e `ScriptPolicy::default()` sono generati da `derive(Default)`:
 non sono funzioni scritte manualmente. Senza autorizzazioni la regola sugli
@@ -360,7 +365,7 @@ azioni effettuate, non un nuovo documento.
 |---|---|---|---|
 | `remove_event_handlers` | `document: &mut Html` | Elimina gli attributi con prefisso `on`, ignorando il caso, e registra una modifica per ciascuno. | `Vec<SanitiseAction>`. |
 | `remove_disallowed_scripts` | `document: &mut Html`, `policy: &ScriptPolicy` | Rimuove gli script non autorizzati e il loro contenuto. Verifica gli esterni tramite `src` e gli inline tramite il testo; rimuove gli script non HTML, come SVG. | `Vec<SanitiseAction>`. |
-| `remove_embedded_elements` | `document: &mut Html`, `policy: &HtmlPolicy` | Scollega i sottoalberi iframe e object selezionati dalla policy. | `Vec<SanitiseAction>`. |
+| `remove_embedded_elements` | `document: &mut Html`, `policy: &Policy` | Scollega i sottoalberi iframe e object selezionati dalla policy. | `Vec<SanitiseAction>`. |
 | `remove_meta_refresh` | `document: &mut Html` | Rimuove tutti i meta refresh HTML, sia di ricaricamento sia di reindirizzamento, senza interpretare il ritardo o l'URL. | `Vec<SanitiseAction>`. |
 | `is_meta_refresh` — privata | `element: ElementRef` | Riconosce un meta HTML con `http-equiv` uguale a `refresh`, ignorando caso e spazi ASCII esterni. | `bool`. |
 | `is_script` — privata | `element: ElementRef` | Riconosce il nome locale `script`, anche in namespace diversi da HTML. | `bool`. |

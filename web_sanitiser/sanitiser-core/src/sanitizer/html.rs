@@ -7,7 +7,7 @@
 
 use scraper::{ElementRef, Html, Node};
 
-use crate::config::{HtmlPolicy, ScriptPolicy};
+use crate::config::{parse_http_url, Policy, ScriptPolicy};
 use crate::report::SanitiseAction;
 
 /// Verifica il nome del tag e il namespace HTML, distinguendolo da SVG e MathML.
@@ -19,15 +19,34 @@ fn is_html_element(element: ElementRef<'_>, name: &str) -> bool {
 }
 
 /// Rimuove iframe e object HTML secondo la policy, senza scaricare risorse.
-pub fn remove_embedded_elements(document: &mut Html, policy: &HtmlPolicy) -> Vec<SanitiseAction> {
+pub fn remove_embedded_elements(document: &mut Html, policy: &Policy) -> Vec<SanitiseAction> {
     let rule_for = |element: ElementRef<'_>| {
-        if policy.remove_iframes && is_html_element(element, "iframe") {
-            Some("remove-iframe")
-        } else if policy.remove_objects && is_html_element(element, "object") {
-            Some("remove-object")
+        let (rule, attribute) = if policy.html.remove_iframes && is_html_element(element, "iframe")
+        {
+            // srcdoc ha precedenza su src: il contenuto non proviene dall'URL indicato.
+            if element.value().attr("srcdoc").is_some() {
+                return Some("remove-iframe");
+            }
+            ("remove-iframe", "src")
+        } else if policy.html.remove_objects && is_html_element(element, "object") {
+            ("remove-object", "data")
         } else {
-            None
-        }
+            return None;
+        };
+
+        // Solo un URL assoluto con origine attendibile fa eccezione alla rimozione.
+        let trusted = element
+            .value()
+            .attr(attribute)
+            .and_then(parse_http_url)
+            .is_some_and(|url| {
+                policy
+                    .urls
+                    .trusted_origins
+                    .iter()
+                    .any(|origin| origin.matches(&url))
+            });
+        (!trusted).then_some(rule)
     };
 
     // Salviamo le posizioni prima di modificare il DOM. Se un object contiene

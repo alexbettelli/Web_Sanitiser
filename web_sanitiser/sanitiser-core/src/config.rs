@@ -157,13 +157,13 @@ pub struct ScriptPolicy {
 impl ScriptPolicy {
     /// Verifica un riferimento esterno senza scaricarne il contenuto.
     pub fn allows_source(&self, source: &str) -> bool {
-        let Some(source) = parse_script_url(source) else {
+        let Some(source) = parse_http_url(source) else {
             return false;
         };
 
         self.allowed_sources
             .iter()
-            .filter_map(|allowed| parse_script_url(allowed))
+            .filter_map(|allowed| parse_http_url(allowed))
             .any(|allowed| allowed == source)
     }
 
@@ -172,7 +172,7 @@ impl ScriptPolicy {
     }
 }
 
-fn parse_script_url(value: &str) -> Option<Url> {
+pub(crate) fn parse_http_url(value: &str) -> Option<Url> {
     // Richiediamo la forma esplicita schema://autorità: riferimenti come
     // https:app.js possono dipendere dalla base quando letti da un browser.
     value.split_once("://")?;
