@@ -17,3 +17,17 @@ allowed_sources = ["https://cdn.example/assets/app.js?v=1"]
 
 # Autorizza soltanto questo contenuto inline esatto, inclusi gli spazi.
 allowed_inline = ["window.appReady = true;"]
+
+[urls]
+# Azioni: "remove", "rewrite", "warn", "reject".
+allowed_schemes = ["http", "https", "mailto"]
+scheme_action = "remove"
+malware_domains = ["malware.example"]
+malware_action = "warn"
+tracker_domains = ["tracker.example"]
+tracker_action = "remove"
+detect_homographs = true
+homograph_action = "warn"
+# Eccezioni a remove_iframes e remove_objects.
+trusted_origins = ["https://video.example"]
+rewrite_to = "about:blank#blocked"
