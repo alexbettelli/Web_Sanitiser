@@ -8,7 +8,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-authors = ["Alex Bettelli"]
+authors = ["Alex Bettelli", "Antonino Blancato"]
 
 [workspace.dependencies]
 # scraper costruisce il DOM dell'HTML e permette di selezionare gli elementi da esaminare.
@@ -34,3 +34,6 @@ thiserror = "2.0.20"
 anyhow = "1.0.104"
 # clap legge gli argomenti del terminale e genera la guida mostrata con --help.
 clap = { version = "4.6.1", features = ["derive", "env"] }
+cssparser = "0.38.0"
+idna = "1.1.0"
+unicode-security = "0.1"
