@@ -10,8 +10,8 @@
 //!   directory.
 
 pub mod local;
-pub mod source;
 mod remote;
+pub mod source;
 
 pub use local::{read_file, single_file, walk_directory, AssetKind, LocalFile};
 pub use source::{resolve_args, Input};

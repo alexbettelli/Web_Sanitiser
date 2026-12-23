@@ -40,9 +40,7 @@ impl AssetKind {
             "html" | "htm" | "xhtml" => AssetKind::Html,
             "css" => AssetKind::Css,
             "js" | "mjs" | "cjs" => AssetKind::JavaScript,
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" | "bmp" => {
-                AssetKind::Image
-            }
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" | "bmp" => AssetKind::Image,
             _ => AssetKind::Other,
         }
     }

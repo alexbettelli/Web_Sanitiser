@@ -1,6 +1,6 @@
 //! Tipi di errore condivisi da tutto `sanitizer-core`.
 //!
-//! Il core è pensato per essere usato anche da altri programmi 
+//! Il core è pensato per essere usato anche da altri programmi
 //! quindi gli errori sono tipizzati
 //! (`thiserror`) invece di essere semplici stringhe: chi integra la
 //! libreria può fare pattern matching e decidere come reagire.
@@ -45,7 +45,10 @@ pub enum InputError {
     InvalidUrl(#[from] url::ParseError),
 
     #[error("schema URL non consentito: {scheme} (consentiti: {allowed:?})")]
-    SchemeNotAllowed { scheme: String, allowed: Vec<String> },
+    SchemeNotAllowed {
+        scheme: String,
+        allowed: Vec<String>,
+    },
 
     #[error("la lista di URL {path} è vuota o non contiene URL validi")]
     EmptyUrlList { path: PathBuf },
@@ -60,7 +63,7 @@ pub enum InputError {
         source: reqwest::Error,
     },
 
-    #[error( "risposta troppo grande per {url}: {actual} byte (limite {limit} byte)" )]
+    #[error("risposta troppo grande per {url}: {actual} byte (limite {limit} byte)")]
     ResponseTooLarge {
         url: String,
         actual: u64,

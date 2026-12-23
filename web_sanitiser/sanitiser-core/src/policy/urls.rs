@@ -63,8 +63,8 @@ where
             let scheme = value.to_ascii_lowercase();
             let valid = scheme.starts_with(|c: char| c.is_ascii_lowercase())
                 && scheme
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
             if !valid || matches!(scheme.as_str(), "javascript" | "vbscript") {
                 return Err(D::Error::custom(format!("schema non consentito: {value}")));
             }
