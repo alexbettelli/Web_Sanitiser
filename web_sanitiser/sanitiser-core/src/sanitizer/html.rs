@@ -18,7 +18,8 @@ fn is_html_element(element: ElementRef<'_>, name: &str) -> bool {
     namespace == "http://www.w3.org/1999/xhtml" && tag.name().eq_ignore_ascii_case(name)
 }
 
-/// Rimuove iframe e object HTML secondo la policy, senza scaricare risorse.
+/// Rimuove iframe, object ed embed HTML secondo la policy, senza scaricare risorse.
+/// `remove_objects` vale sia per object sia per embed.
 pub fn remove_embedded_elements(document: &mut Html, policy: &Policy) -> Vec<SanitiseAction> {
     let rule_for = |element: ElementRef<'_>| {
         let (rule, attribute) = if policy.html.remove_iframes && is_html_element(element, "iframe")
@@ -30,6 +31,8 @@ pub fn remove_embedded_elements(document: &mut Html, policy: &Policy) -> Vec<San
             ("remove-iframe", "src")
         } else if policy.html.remove_objects && is_html_element(element, "object") {
             ("remove-object", "data")
+        } else if policy.html.remove_objects && is_html_element(element, "embed") {
+            ("remove-embed", "src")
         } else {
             return None;
         };
@@ -79,6 +82,41 @@ pub fn remove_embedded_elements(document: &mut Html, policy: &Policy) -> Vec<San
     for (id, action) in candidates {
         if let Some(mut node) = document.tree.get_mut(id) {
             node.detach();
+            actions.push(action);
+        }
+    }
+    actions
+}
+
+/// Rimuove sempre l'attributo `srcdoc` dagli iframe rimasti nel documento.
+/// Il suo contenuto è un intero documento HTML che le altre regole non ispezionano.
+pub fn remove_srcdoc(document: &mut Html) -> Vec<SanitiseAction> {
+    let iframes: Vec<_> = document
+        .tree
+        .root()
+        .descendants()
+        .filter_map(ElementRef::wrap)
+        .filter(|element| is_html_element(*element, "iframe"))
+        .filter_map(|element| {
+            let value = element.value().attr("srcdoc")?;
+            let escaped = value.replace('&', "&amp;").replace('"', "&quot;");
+            let action = SanitiseAction {
+                rule: "remove-srcdoc".to_string(),
+                location: format!("{}/@srcdoc", element_location(element)),
+                original_fragment: format!("srcdoc=\"{escaped}\""),
+                replacement: String::new(),
+            };
+            Some((element.id(), action))
+        })
+        .collect();
+
+    let mut actions = Vec::new();
+    for (id, action) in iframes {
+        let Some(mut node) = document.tree.get_mut(id) else {
+            continue;
+        };
+        if let Node::Element(element) = node.value() {
+            element.attrs.retain(|(name, _)| &*name.local != "srcdoc");
             actions.push(action);
         }
     }
@@ -346,7 +384,7 @@ fn is_event_handler(name: &str) -> bool {
 /// del report, per esempio /html[1]/body[1]/button[2]. Non modifica il documento.
 /// È usata dalle regole di rimozione. L'eventuale suffisso /@onclick
 /// viene aggiunto da remove_event_handlers, non da questa funzione.
-fn element_location(element: ElementRef<'_>) -> String {
+pub(crate) fn element_location(element: ElementRef<'_>) -> String {
     // Le parti vengono raccolte dal basso verso l'alto, partendo dall'elemento.
     let mut parts = Vec::new();
 
