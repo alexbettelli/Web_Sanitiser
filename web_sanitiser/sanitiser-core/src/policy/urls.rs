@@ -18,6 +18,8 @@ pub enum UrlAction {
 #[serde(default, deny_unknown_fields)]
 pub struct UrlPolicy {
     /// Gli URL relativi non hanno schema e non sono soggetti a questa lista.
+    /// `javascript` e `vbscript` non sono ammessi.
+    #[serde(deserialize_with = "deserialize_schemes")]
     pub allowed_schemes: Vec<String>,
     pub scheme_action: UrlAction,
     pub malware_domains: Vec<Domain>,
@@ -46,6 +48,29 @@ impl Default for UrlPolicy {
             rewrite_to: "about:blank#blocked".into(),
         }
     }
+}
+
+/// Normalizza gli schemi in minuscolo e rifiuta quelli attivi o malformati.
+fn deserialize_schemes<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::{de::Error, Deserialize};
+
+    Vec::<String>::deserialize(deserializer)?
+        .into_iter()
+        .map(|value| {
+            let scheme = value.to_ascii_lowercase();
+            let valid = scheme.starts_with(|c: char| c.is_ascii_lowercase())
+                && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+            if !valid || matches!(scheme.as_str(), "javascript" | "vbscript") {
+                return Err(D::Error::custom(format!("schema non consentito: {value}")));
+            }
+            Ok(scheme)
+        })
+        .collect()
 }
 
 /// Dominio normalizzato (minuscolo, punycode). Include i sottodomini.
