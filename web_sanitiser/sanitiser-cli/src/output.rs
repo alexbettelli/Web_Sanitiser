@@ -7,18 +7,43 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use sanitiser_core::SanitiseReport;
 
+/// Il core segnala il rifiuto con azioni `reject-url-*`.
+pub(crate) fn is_rejected(report: &SanitiseReport) -> bool {
+    report
+        .actions
+        .iter()
+        .any(|action| action.rule.starts_with("reject-"))
+}
+
 pub(crate) fn save_results(
     input: &Path,
     html: &[u8],
     report: &SanitiseReport,
-) -> anyhow::Result<(PathBuf, PathBuf)> {
+) -> anyhow::Result<(Option<PathBuf>, PathBuf)> {
     let html_path = input.with_extension("cleaned.html");
     let json_path = input.with_extension("json");
+    let rejected = is_rejected(report);
     let json = serde_json::to_vec_pretty(&serde_json::json!({
         "input": input.to_string_lossy(),
-        "status": if report.actions.is_empty() { "clean" } else { "sanitized" },
+        "status": if rejected {
+            "rejected"
+        } else if report.actions.is_empty() {
+            "clean"
+        } else {
+            "sanitized"
+        },
         "actions": &report.actions,
     }))?;
+
+    // Un documento rifiutato produce solo il report, mai un file HTML.
+    if rejected {
+        File::create_new(&json_path)
+            .and_then(|mut file| file.write_all(&json))
+            .with_context(|| {
+                format!("impossibile creare il report JSON {}", json_path.display())
+            })?;
+        return Ok((None, json_path));
+    }
 
     // create_new rifiuta file già esistenti. Apriamo entrambi gli output
     // prima di scrivere, così una collisione non lascia un HTML completo da solo.
@@ -55,5 +80,5 @@ pub(crate) fn save_results(
         });
     }
 
-    Ok((html_path, json_path))
+    Ok((Some(html_path), json_path))
 }

@@ -31,7 +31,9 @@ fn main() -> anyhow::Result<()> {
         None => Policy::default(),
     };
 
-    // Elaboriamo gli input in ordine. Il primo errore interrompe anche il ciclo.
+    // Elaboriamo gli input in ordine. Il primo errore interrompe anche il ciclo;
+    // un documento rifiutato invece viene contato e si passa al successivo.
+    let mut rejected = 0;
     for item in &resolved {
         match item {
             Input::File(p) => {
@@ -49,7 +51,7 @@ fn main() -> anyhow::Result<()> {
                     p.display()
                 );
 
-                process_html(p, &policy)?;
+                rejected += usize::from(process_html(p, &policy)?);
             }
             Input::Directory(p) => {
                 println!("[directory] {}", p.display());
@@ -63,7 +65,7 @@ fn main() -> anyhow::Result<()> {
                             .to_ascii_lowercase()
                             .ends_with(".cleaned.html")
                     {
-                        process_html(path, &policy)?;
+                        rejected += usize::from(process_html(path, &policy)?);
                     }
                 }
             }
@@ -74,11 +76,17 @@ fn main() -> anyhow::Result<()> {
             }
         }
     }
+    // Exit code diverso da zero se almeno un documento è stato rifiutato.
+    ensure!(
+        rejected == 0,
+        "documenti rifiutati dalla policy: {rejected}"
+    );
     Ok(())
 }
 
 // File singoli e file trovati nelle directory seguono la stessa procedura.
-fn process_html(p: &std::path::Path, policy: &Policy) -> anyhow::Result<()> {
+// Restituisce true se la policy ha rifiutato il documento.
+fn process_html(p: &std::path::Path, policy: &Policy) -> anyhow::Result<bool> {
     // Leggiamo l'intero file in memoria come sequenza di byte.
     let bytes = input::read_file(p)
         .with_context(|| format!("impossibile leggere il file {}", p.display()))?;
@@ -92,6 +100,10 @@ fn process_html(p: &std::path::Path, policy: &Policy) -> anyhow::Result<()> {
     // I percorsi restituiti servono per mostrare dove trovare i file.
     let (html_path, json_path) = output::save_results(p, &output, &report)?;
 
+    let Some(html_path) = html_path else {
+        println!("[rifiutato] {}: JSON: {}", p.display(), json_path.display());
+        return Ok(true);
+    };
     println!(
         "[elaborato] {}: azioni: {}; HTML: {}; JSON: {}",
         p.display(),
@@ -99,5 +111,5 @@ fn process_html(p: &std::path::Path, policy: &Policy) -> anyhow::Result<()> {
         html_path.display(),
         json_path.display()
     );
-    Ok(())
+    Ok(false)
 }

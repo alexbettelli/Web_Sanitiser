@@ -121,7 +121,7 @@ fn embedded_elements_follow_independent_html_rules() {
             "[html]\nremove_iframes = false\nremove_objects = false",
             1,
             2,
-            vec![],
+            vec!["remove-srcdoc"],
         ),
     ] {
         let policy = Policy::from_toml(config).unwrap();
@@ -130,6 +130,7 @@ fn embedded_elements_follow_independent_html_rules() {
         assert!(html.contains("<p>OK</p>"));
         assert_eq!(html.matches("<object").count(), objects);
         assert_eq!(html.matches("<iframe").count(), frames);
+        assert!(!html.contains("srcdoc"));
         assert_eq!(
             report
                 .actions
@@ -139,4 +140,22 @@ fn embedded_elements_follow_independent_html_rules() {
             rules
         );
     }
+}
+
+#[test]
+fn removes_srcdoc_but_preserves_the_iframe_and_its_src() {
+    let policy = Policy::from_toml("[html]\nremove_iframes = false").unwrap();
+    let input = b"<iframe src='page.html' srcdoc='<p>Inline</p>'></iframe>";
+    let (output, report) = sanitise(input, &policy).unwrap();
+    let html = String::from_utf8(output).unwrap();
+
+    assert!(html.contains(r#"<iframe src="page.html"></iframe>"#));
+    assert!(!html.contains("srcdoc"));
+    assert!(!html.contains("Inline"));
+    assert_eq!(report.actions.len(), 1);
+    let action = &report.actions[0];
+    assert_eq!(action.rule, "remove-srcdoc");
+    assert!(action.location.ends_with("/@srcdoc"));
+    assert_eq!(action.original_fragment, r#"srcdoc="<p>Inline</p>""#);
+    assert!(action.replacement.is_empty());
 }

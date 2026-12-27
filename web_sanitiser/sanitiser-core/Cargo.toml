@@ -12,3 +12,6 @@ thiserror.workspace = true
 url.workspace = true
 walkdir.workspace = true
 reqwest.workspace = true
+cssparser.workspace = true
+idna.workspace = true
+unicode-security.workspace = true
