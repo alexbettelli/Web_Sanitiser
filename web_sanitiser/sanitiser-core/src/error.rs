@@ -63,6 +63,9 @@ pub enum InputError {
         source: reqwest::Error,
     },
 
+    #[error("risposta HTTP {status_code} per {url}")]
+    HttpStatus { url: String, status_code: u16 },
+
     #[error("risposta troppo grande per {url}: {actual} byte (limite {limit} byte)")]
     ResponseTooLarge {
         url: String,
