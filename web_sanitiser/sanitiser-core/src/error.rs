@@ -66,6 +66,22 @@ pub enum InputError {
     #[error("risposta HTTP {status_code} per {url}")]
     HttpStatus { url: String, status_code: u16 },
 
+    #[error("destinazione non consentita: {host}")]
+    BlockedDestination { host: String },
+
+    #[error("impossibile risolvere {host}: {source}")]
+    Dns {
+        host: String,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("redirect senza destinazione valida per {url}")]
+    InvalidRedirect { url: String },
+
+    #[error("Content-Type non consentito: {content_type}")]
+    UnsupportedContentType { content_type: String },
+
     #[error("risposta troppo grande per {url}: {actual} byte (limite {limit} byte)")]
     ResponseTooLarge {
         url: String,
@@ -74,7 +90,14 @@ pub enum InputError {
     },
 
     #[error("troppi redirect ({count}) per {url} (limite {limit})")]
-    TooManyRedirects { url: String, count: u32, limit: u32 },
+    TooManyRedirects {
+        url: String,
+        count: usize,
+        limit: usize,
+    },
+
+    #[error("limite di {limit} richieste raggiunto per {url}")]
+    TooManyRequests { url: String, limit: usize },
 
     #[error("timeout durante il fetch di {url}")]
     Timeout { url: String },

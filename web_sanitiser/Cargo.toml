@@ -24,8 +24,8 @@ reqwest = { version = "0.13.5", default-features = false, features = [
     "native-tls",
     "stream",
 ] }
-# Tokio fornisce il runtime asincrono e i timer per i download.
-tokio = { version = "1.53.1", features = ["rt", "time"] }
+# Tokio fornisce il runtime asincrono, la risoluzione DNS e i timer.
+tokio = { version = "1.53.1", features = ["rt", "net", "time"] }
 # serde genera il codice per leggere la policy e convertire le strutture del report in dati serializzabili.
 serde = { version = "1.0.229", features = ["derive"] }
 # serde_json converte i dati del report nel testo JSON salvato su disco.

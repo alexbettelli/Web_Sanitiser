@@ -1,3 +1,4 @@
+use std::net::IpAddr;
 use std::num::{NonZeroU64, NonZeroUsize};
 
 /// Limiti per il download di un documento remoto.
@@ -5,7 +6,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RemotePolicy {
-    /// Tempo totale disponibile, inclusa la connessione.
+    /// Tempo totale disponibile, inclusi DNS, connessioni, redirect e lettura.
     pub timeout_secs: NonZeroU64,
     pub connect_timeout_secs: NonZeroU64,
     /// Zero impedisce di seguire i reindirizzamenti.
@@ -13,6 +14,38 @@ pub struct RemotePolicy {
     pub max_response_bytes: NonZeroU64,
     /// Comprende la richiesta iniziale e quelle dovute ai reindirizzamenti.
     pub max_requests: NonZeroUsize,
+}
+
+/// Consente solo destinazioni pubbliche. Esclude anche le reti speciali
+/// che non rientrano negli intervalli privati classici.
+pub(crate) fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            !ip.is_private()
+                && !ip.is_loopback()
+                && !ip.is_link_local()
+                && !ip.is_documentation()
+                && !matches!(
+                    ip.octets(),
+                    [0 | 224..=255, ..] // rete locale, multicast e riservati
+                        | [100, 64..=127, ..] // rete condivisa degli operatori
+                        | [168, 63, 129, 16] // servizi interni Azure
+                        | [192, 0, 0, _]
+                        | [192, 88, 99, _]
+                        | [198, 18..=19, ..] // reti per benchmark
+                )
+        }
+        IpAddr::V6(ip) => {
+            // Solo unicast globale (2000::/3), senza reti speciali,
+            // documentazione o tunnel 6to4. Esclude anche IPv4 mappati.
+            let [first, second, ..] = ip.segments();
+            (0x2000..=0x3fff).contains(&first)
+                && !matches!(
+                    (first, second),
+                    (0x2001, 0..=0x1ff | 0xdb8) | (0x2002, _) | (0x3fff, 0..=0xfff)
+                )
+        }
+    }
 }
 
 impl Default for RemotePolicy {
