@@ -1,10 +1,12 @@
 //! Configurazione dichiarativa delle regole del core.
 
 pub mod html;
+pub mod remote;
 pub mod scripts;
 pub mod urls;
 
 pub use html::HtmlPolicy;
+pub use remote::RemotePolicy;
 pub use scripts::ScriptPolicy;
 use url::Url;
 pub use urls::{Domain, TrustedOrigin, UrlAction, UrlPolicy};
@@ -15,6 +17,7 @@ pub struct Policy {
     pub html: HtmlPolicy,
     pub scripts: ScriptPolicy,
     pub urls: UrlPolicy,
+    pub remote: RemotePolicy,
 }
 
 impl Policy {
