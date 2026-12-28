@@ -249,8 +249,10 @@ riferimento o il contenuto: non comporta download, esecuzione o analisi del Java
 Gli attributi evento degli script autorizzati vanno rimossi con la regola
 `remove_event_handlers`, come per gli altri elementi.
 
-Il caricamento della policy dalla CLI e il collegamento delle regole al motore
-sono ancora da implementare. Il fetching delle risorse resta una fase separata.
+La CLI carica la policy con `--config` e la passa al motore sia per i file
+locali sia per le pagine scaricate. Il download delle sottorisorse resta
+una fase separata. La [guida interna](web_sanitiser/sanitiser-core/readme%20interno.md)
+descrive i comandi disponibili, i limiti e i test.
 
 ### URI pericolosi
 

@@ -33,7 +33,7 @@ trusted_origins = ["https://video.example"]
 rewrite_to = "about:blank#blocked"
 
 [remote]
-# Limiti per il download remoto. La CLI per ora legge solo la configurazione.
+# Limiti applicati a ogni pagina scaricata, inclusi i suoi redirect.
 # Tempi in secondi. Il limite complessivo include la connessione.
 timeout_secs = 10
 connect_timeout_secs = 5

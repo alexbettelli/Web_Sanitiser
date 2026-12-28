@@ -23,3 +23,27 @@ pub fn sanitise(
 ) -> Result<(Vec<u8>, SanitiseReport), SanitiseError> {
     sanitizer::engine::sanitise(input, policy)
 }
+
+/// Scarica una pagina HTTP o HTTPS e applica le stesse regole di [`sanitise`].
+/// In caso di rifiuto l'HTML è vuoto e il report conserva i dati del download.
+pub async fn sanitise_url(
+    url: &url::Url,
+    policy: &policy::Policy,
+) -> Result<(Vec<u8>, SanitiseReport), SanitiseError> {
+    let fetched = input::fetch_url(url, &policy.remote).await?;
+    sanitise_fetched(fetched, policy)
+}
+
+fn sanitise_fetched(
+    fetched: input::FetchResult,
+    policy: &policy::Policy,
+) -> Result<(Vec<u8>, SanitiseReport), SanitiseError> {
+    let (html, mut report) = sanitise(&fetched.body, policy)?;
+    report.remote = Some(report::DownloadInfo {
+        final_url: fetched.final_url.into(),
+        status_code: fetched.status_code,
+        content_type: fetched.content_type,
+        downloaded_bytes: fetched.downloaded_bytes,
+    });
+    Ok((html, report))
+}

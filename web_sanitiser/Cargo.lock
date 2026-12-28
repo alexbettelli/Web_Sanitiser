@@ -1012,6 +1012,7 @@ dependencies = [
  "clap",
  "sanitiser-core",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

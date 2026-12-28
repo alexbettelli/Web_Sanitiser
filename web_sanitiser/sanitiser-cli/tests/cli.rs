@@ -253,20 +253,36 @@ fn processes_nested_html_and_skips_assets_and_outputs() -> Result<(), Box<dyn Er
 }
 
 #[test]
-fn recognizes_urls_and_url_lists_without_downloading() -> Result<(), Box<dyn Error>> {
+fn rejects_blocked_urls_directly_and_from_lists() -> Result<(), Box<dyn Error>> {
     let files = TestFiles::new()?;
-    files.write("urls.txt", b"# Elenco\n\nhttps://example.invalid/page\n")?;
+    files.write("urls.txt", b"# Elenco\n\nhttp://127.0.0.1/page\n")?;
 
-    for args in [["https://example.invalid/page"], ["urls.txt"]] {
+    for args in [["http://127.0.0.1/page"], ["urls.txt"]] {
         let result = files.run(&args)?;
-        let stdout = String::from_utf8_lossy(&result.stdout);
         let stderr = String::from_utf8_lossy(&result.stderr);
 
         assert!(!result.status.success());
-        assert!(stdout.contains("[url]       https://example.invalid/page"));
-        assert!(!stdout.contains("[elaborato]"));
-        assert!(stderr.contains("download ed elaborazione non ancora supportati"));
+        assert!(result.stdout.is_empty());
+        assert!(stderr.contains("destinazione non consentita: 127.0.0.1"));
+        assert_eq!(fs::read_dir(&files.root)?.count(), 1);
     }
+    Ok(())
+}
+
+#[test]
+fn mixed_inputs_keep_local_results_before_a_remote_error() -> Result<(), Box<dyn Error>> {
+    let files = TestFiles::new()?;
+    files.write("prima.html", b"<p>Prima</p>")?;
+    files.write("ultima.html", b"<p>Ultima</p>")?;
+
+    let result = files.run(&["prima.html", "http://localhost/", "ultima.html"])?;
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("destinazione non consentita"));
+    let json: serde_json::Value =
+        serde_json::from_slice(&fs::read(files.root.join("prima.json"))?)?;
+    assert!(json.get("remote").is_none());
+    assert!(files.root.join("prima.cleaned.html").is_file());
+    assert!(!files.root.join("ultima.json").exists());
     Ok(())
 }
 
@@ -300,6 +316,8 @@ fn documents_supported_inputs_in_help_and_requires_an_input() -> Result<(), Box<
     let stdout = String::from_utf8_lossy(&help.stdout);
     assert!(stdout.contains("nome.cleaned.html e nome.json"));
     assert!(stdout.contains(".html, .htm, .xhtml"));
+    assert!(stdout.contains("liste di URL"));
+    assert!(stdout.contains("url-host.cleaned.html"));
 
     let no_input = files.run(&[])?;
     assert!(!no_input.status.success());
@@ -361,5 +379,69 @@ fn reports_removed_embedded_elements_with_original_positions() -> Result<(), Box
         "<object><script>test()</script></object>"
     );
     assert_eq!(actions[2]["replacement"], "");
+    Ok(())
+}
+
+#[test]
+fn rejected_page_writes_only_json_and_batch_continues() -> Result<(), Box<dyn Error>> {
+    let files = TestFiles::new()?;
+    files.write("rules.toml", b"[urls]\nscheme_action = 'reject'")?;
+    files.write("prima.html", b"<a href='javascript:void(0)'>Test</a>")?;
+    files.write("seconda.html", b"<p>OK</p>")?;
+    let result = files.run(&["--config", "rules.toml", "prima.html", "seconda.html"])?;
+
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("documenti rifiutati dalla policy: 1"));
+    assert!(!files.root.join("prima.cleaned.html").exists());
+    let json: serde_json::Value =
+        serde_json::from_slice(&fs::read(files.root.join("prima.json"))?)?;
+    assert_eq!(json["status"], "rejected");
+    assert_eq!(json["actions"][0]["rule"], "reject-url-scheme");
+    assert!(files.root.join("seconda.cleaned.html").is_file());
+    assert!(files.root.join("seconda.json").is_file());
+    Ok(())
+}
+
+#[test]
+#[ignore = "richiede accesso HTTPS a example.com"]
+fn mixed_batch_saves_every_url_without_overwriting() -> Result<(), Box<dyn Error>> {
+    let files = TestFiles::new()?;
+    files.write("pagina.html", b"<p onclick='test()'>Ciao</p>")?;
+    files.write(
+        "urls.txt",
+        b"# elenco\nhttps://example.com/\n\nhttps://example.com/\n",
+    )?;
+    files.write("rules.toml", b"[remote]\nmax_requests = 2")?;
+    files.write("url-example.com.json", b"originale")?;
+
+    let result = files.run(&[
+        "--config",
+        "rules.toml",
+        "pagina.html",
+        "urls.txt",
+        "https://example.com/",
+    ])?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        fs::read(files.root.join("url-example.com.json"))?,
+        b"originale"
+    );
+    assert!(!files.root.join("url-example.com.cleaned.html").exists());
+    assert!(fs::read_to_string(files.root.join("pagina.cleaned.html"))?.contains("<p>Ciao</p>"));
+    for i in 2..=4 {
+        let name = format!("url-example.com-{i}");
+        let html = fs::read_to_string(files.root.join(format!("{name}.cleaned.html")))?;
+        assert!(html.contains("Example Domain"));
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(files.root.join(format!("{name}.json")))?)?;
+        assert_eq!(json["input"], "https://example.com/");
+        assert_eq!(json["remote"]["status_code"], 200);
+        assert!(json["remote"]["downloaded_bytes"].as_u64().unwrap() > 0);
+        assert!(json["actions"].is_array());
+    }
     Ok(())
 }
