@@ -30,6 +30,8 @@ pub async fn sanitise_url(
     url: &url::Url,
     policy: &policy::Policy,
 ) -> Result<(Vec<u8>, SanitiseReport), SanitiseError> {
+    // Un errore di rete o di formato interrompe la lettura prima del parsing.
+    // Solo un documento arrivato al motore può generare un report di rifiuto.
     let fetched = input::fetch_url(url, &policy.remote).await?;
     sanitise_fetched(fetched, policy)
 }
@@ -38,6 +40,8 @@ fn sanitise_fetched(
     fetched: input::FetchResult,
     policy: &policy::Policy,
 ) -> Result<(Vec<u8>, SanitiseReport), SanitiseError> {
+    // Prestiamo il corpo al motore locale senza copiarlo. Anche quando una
+    // regola impone reject, il report può ancora descrivere il download.
     let (html, mut report) = sanitise(&fetched.body, policy)?;
     report.remote = Some(report::DownloadInfo {
         final_url: fetched.final_url.into(),

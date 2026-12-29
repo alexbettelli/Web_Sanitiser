@@ -2,15 +2,19 @@ use std::net::IpAddr;
 use std::num::{NonZeroU64, NonZeroUsize};
 
 /// Limiti per il download di un documento remoto.
+/// I campi omessi in `[remote]` mantengono i valori di `Default`. Un nome
+/// sconosciuto fa fallire la lettura del TOML per segnalare eventuali refusi.
 /// Serde rifiuta i valori negativi e, per i campi NonZero, anche lo zero.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RemotePolicy {
     /// Tempo totale disponibile, inclusi DNS, connessioni, redirect e lettura.
     pub timeout_secs: NonZeroU64,
+    /// Vale per ogni nuova connessione, sempre entro il tempo totale residuo.
     pub connect_timeout_secs: NonZeroU64,
     /// Zero impedisce di seguire i reindirizzamenti.
     pub max_redirects: usize,
+    /// Byte del corpo finale, esclusi gli header e prima della sanitizzazione.
     pub max_response_bytes: NonZeroU64,
     /// Comprende la richiesta iniziale e quelle dovute ai reindirizzamenti.
     pub max_requests: NonZeroUsize,
@@ -30,8 +34,8 @@ pub(crate) fn is_public_ip(ip: IpAddr) -> bool {
                     [0 | 224..=255, ..] // rete locale, multicast e riservati
                         | [100, 64..=127, ..] // rete condivisa degli operatori
                         | [168, 63, 129, 16] // servizi interni Azure
-                        | [192, 0, 0, _]
-                        | [192, 88, 99, _]
+                        | [192, 0, 0, _] // 192.0.0.0/24 riservata ai protocolli IETF
+                        | [192, 88, 99, _] // 192.88.99.0/24 usata in passato dai relay 6to4
                         | [198, 18..=19, ..] // reti per benchmark
                 )
         }
@@ -42,7 +46,9 @@ pub(crate) fn is_public_ip(ip: IpAddr) -> bool {
             (0x2000..=0x3fff).contains(&first)
                 && !matches!(
                     (first, second),
-                    (0x2001, 0..=0x1ff | 0xdb8) | (0x2002, _) | (0x3fff, 0..=0xfff)
+                    (0x2001, 0..=0x1ff | 0xdb8) // protocolli speciali e documentazione (2001:db8::/32)
+                        | (0x2002, _) // tunnel 6to4
+                        | (0x3fff, 0..=0xfff) // documentazione (3fff::/20)
                 )
         }
     }

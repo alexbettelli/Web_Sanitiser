@@ -6,7 +6,8 @@ use std::thread;
 use crate::policy::Policy;
 
 use super::{
-    fetch_url, fetch_with, is_public_ip, FetchResult, InputError, InputResult, RemotePolicy, Url,
+    fetch_url, fetch_with, is_public_ip, sniff_binary, FetchResult, InputError, InputResult,
+    RemotePolicy, Url,
 };
 
 // Attendiamo la fine degli header prima di inviare la risposta HTTP.
@@ -21,14 +22,15 @@ fn accept_request(listener: &TcpListener) -> TcpStream {
 }
 
 // Ogni prova usa una porta locale assegnata dal sistema e una risposta per richiesta.
-fn server(responses: &[&'static str]) -> Url {
+fn server(responses: &[impl AsRef<[u8]>]) -> Url {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
-    let responses = responses.to_vec();
+    // Il thread deve possedere le risposte, anche quando contengono byte non UTF-8.
+    let responses: Vec<_> = responses.iter().map(|r| r.as_ref().to_vec()).collect();
     thread::spawn(move || {
         for response in responses {
             let mut stream = accept_request(&listener);
-            stream.write_all(response.as_bytes()).unwrap();
+            stream.write_all(&response).unwrap();
         }
     });
     url
@@ -134,6 +136,78 @@ fn rejects_missing_wrong_or_duplicate_content_type() {
             fetch(&url, &RemotePolicy::default()),
             Err(InputError::UnsupportedContentType { .. })
         ));
+    }
+}
+
+#[test]
+fn sniff_rejects_binary_signatures_declared_as_html() {
+    let header = b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n";
+    for (body, expected) in [
+        (&b"%PDF-1.7"[..], "application/pdf"),
+        (b"\x89PNG\r\n\x1A\n", "image/png"),
+        (b"\xFF\xD8\xFF\xE0", "image/jpeg"),
+        (b"GIF87a", "image/gif"),
+        (b"GIF89a", "image/gif"),
+        (b"PK\x03\x04", "application/zip"),
+        (b"PK\x05\x06", "application/zip"),
+        (b"PK\x07\x08", "application/zip"),
+        (b"MZ\x90\x00", "application/x-msdownload"),
+        (b"\xEF\xBB\xBF \r\n%PDF-1.4", "application/pdf"),
+    ] {
+        let url = server(&[[header.as_slice(), body].concat()]);
+        let error = fetch(&url, &RemotePolicy::default()).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                InputError::ContentTypeMismatch { ref content_type, detected }
+                    if content_type == "text/html; charset=utf-8" && detected == expected
+            ),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn sniff_rejects_pdf_split_across_xhtml_chunks() {
+    // I due blocchi HTTP formano insieme la firma %PDF-.
+    let url = server(&[
+        "HTTP/1.1 200 OK\r\nContent-Type: application/xhtml+xml\r\nTransfer-Encoding: chunked\r\n\r\n\
+         2\r\n%P\r\n6\r\nDF-1.7\r\n0\r\n\r\n",
+    ]);
+    assert!(matches!(
+        fetch(&url, &RemotePolicy::default()),
+        Err(InputError::ContentTypeMismatch { content_type, detected: "application/pdf" })
+            if content_type == "application/xhtml+xml"
+    ));
+}
+
+#[test]
+fn sniff_recognises_binary_controls_only_inside_the_sample() {
+    let mut body = vec![b'a'; 1445];
+    body.push(0);
+    assert_eq!(sniff_binary(&body), None);
+    body[1444] = 0;
+    assert_eq!(sniff_binary(&body), Some("application/octet-stream"));
+    for byte in [0x08, 0x0B, 0x0E, 0x1A, 0x1C, 0x1F] {
+        assert_eq!(sniff_binary(&[byte]), Some("application/octet-stream"));
+    }
+}
+
+#[test]
+fn sniff_preserves_html_with_bom_whitespace_and_quoted_signatures() {
+    let body = "\u{feff}\t\r\n\u{0c}<p>Caffè, %PDF- e GIF89a</p>";
+    let url = server(&[format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n{body}"
+    )]);
+    let fetched = fetch(&url, &RemotePolicy::default()).unwrap();
+    assert_eq!(fetched.body, body.as_bytes());
+    assert_eq!(fetched.downloaded_bytes, body.len());
+}
+
+#[test]
+fn sniff_accepts_short_text_and_incomplete_signatures() {
+    for text in ["", " ", "Ciao", "%PDF", "GIF89", "PK", "M", "<p>OK</p>"] {
+        assert_eq!(sniff_binary(text.as_bytes()), None);
     }
 }
 

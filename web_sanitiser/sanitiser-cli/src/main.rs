@@ -32,6 +32,8 @@ fn main() -> anyhow::Result<()> {
         None => Policy::default(),
     };
 
+    // Un unico runtime fornisce rete e timer a tutte le richieste della CLI.
+    // block_on attende una pagina alla volta, anche nelle liste miste.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -76,10 +78,14 @@ fn main() -> anyhow::Result<()> {
                 }
             }
             Input::Url(url) => {
+                // Il nome del file segue l'host chiesto dall'utente. Il report
+                // riporta anche l'eventuale destinazione finale dopo i redirect.
                 let host = url.host_str().context("URL senza host")?;
                 let (html, report) = runtime
                     .block_on(sanitise_url(url, &policy))
                     .with_context(|| format!("impossibile elaborare la pagina di {host}"))?;
+                // Arriviamo qui solo se download e parsing sono riusciti.
+                // In caso di reject, save_and_print salva comunque il JSON.
                 let path = output::remote_path(Path::new(""), host)?;
                 rejected += usize::from(save_and_print(url.as_str(), &path, &html, &report)?);
             }

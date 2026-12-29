@@ -82,6 +82,14 @@ pub enum InputError {
     #[error("Content-Type non consentito: {content_type}")]
     UnsupportedContentType { content_type: String },
 
+    #[error(
+        "Content-Type dichiarato {content_type} incompatibile con i byte ricevuti ({detected})"
+    )]
+    ContentTypeMismatch {
+        content_type: String,
+        detected: &'static str,
+    },
+
     #[error("risposta troppo grande per {url}: {actual} byte (limite {limit} byte)")]
     ResponseTooLarge {
         url: String,

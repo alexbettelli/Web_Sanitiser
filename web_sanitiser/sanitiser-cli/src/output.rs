@@ -18,6 +18,8 @@ pub(crate) fn is_rejected(report: &SanitiseReport) -> bool {
 /// Usa solo l'host originale, senza percorsi o parametri dell'URL.
 /// L'estensione .html permette di riusare i nomi previsti per i file locali.
 pub(crate) fn remote_path(dir: &Path, host: &str) -> io::Result<PathBuf> {
+    // Lasciamo spazio per suffisso ed estensioni. Sostituiamo anche i due
+    // punti degli IPv6, che Windows non ammette nei nomi dei file.
     let name: String = host
         .chars()
         .take(100)
@@ -31,6 +33,8 @@ pub(crate) fn remote_path(dir: &Path, host: &str) -> io::Result<PathBuf> {
         .collect();
     let mut path = dir.join(format!("url-{name}.html"));
     let mut index = 2;
+    // Due URL dello stesso host possono indicare pagine diverse. Se anche
+    // un solo nome è occupato, usiamo lo stesso nuovo suffisso per la coppia.
     while path.try_exists()?
         || path.with_extension("cleaned.html").try_exists()?
         || path.with_extension("json").try_exists()?
@@ -51,6 +55,8 @@ pub(crate) fn save_results(
     let json_path = path.with_extension("json");
     let rejected = is_rejected(report);
     let mut json = serde_json::to_value(report)?;
+    // status descrive le azioni del motore. Una risposta HTTP 200 può
+    // produrre tutti e tre gli esiti, compreso il rifiuto della pagina.
     json["input"] = input.into();
     json["status"] = if rejected {
         "rejected"

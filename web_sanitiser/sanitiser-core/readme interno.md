@@ -14,7 +14,7 @@ Il programma controlla pagine HTML in UTF-8. Puoi consegnargli un file, un alber
 | 4 · Download remoto | La CLI scarica la pagina principale, applica lo stesso motore e registra i dati HTTP | [Client](src/input/remote.rs) e [CLI](../sanitiser-cli/src/main.rs) |
 | 5–9 | Restano le risorse incorporate, la concorrenza, il completamento della CLI, il corpus di prova e i benchmark | [Roadmap](../../README.md) |
 
-**Limite aperto della fase 4.** Il client controlla l’header `Content-Type`. La verifica del formato effettivo dai byte (*content sniffing*) richiesta a pagina 2 della [consegna](../../final_project.pdf) resta da implementare. Una risposta etichettata come HTML può contenere dati di un altro formato.
+**Fase 4 · Controllo del formato.** Il client verifica il `Content-Type` e cerca nei primi byte della risposta indizi di un formato incompatibile con HTML. Questo controllo (*content sniffing*, pagina 2 della [consegna](../../final_project.pdf)) precede il parsing. Consulta [firme, esempi e limiti](#come-riconosciamo-un-file-binario) per capire quali casi vengono bloccati.
 
 ### Quale percorso mi serve?
 
@@ -283,6 +283,34 @@ Solo `max_redirects` accetta zero. Ad esempio, con `max_requests = 2` il client 
 
 **Alla risposta finale.** `read_response` richiede una risposta 2xx e un solo `Content-Type` ammesso, `text/html` oppure `application/xhtml+xml`, anche con parametri. Conta i byte effettivamente letti senza affidarsi a `Content-Length`. Il parser richiede comunque UTF-8. Non viene fatta una conversione automatica del charset.
 
+### Come riconosciamo un file binario
+
+Immagina che un URL restituisca `200 OK` e `Content-Type: text/html`. Il corpo inizia con `%PDF-1.7`. Lo stato HTTP indica che il server ha risposto con successo, ma quei primi caratteri corrispondono alla firma di un PDF. La CLI segnala `Content-Type dichiarato text/html incompatibile con i byte ricevuti (application/pdf)`. Per questo URL **non crea né HTML né JSON**. Termina con codice 1, lascia sul disco gli eventuali risultati precedenti e non passa alla voce successiva della lista.
+
+Il controllo è in [`read_response` e `sniff_binary`](src/input/remote.rs). Si applica alla pagina principale remota con qualunque policy, senza nuove opzioni TOML. I file locali seguono il percorso di prima.
+
+1. Se il server dichiara direttamente `application/pdf`, `read_response` restituisce `UnsupportedContentType` già al controllo degli header. Anche un tipo assente o duplicato produce questo errore.
+2. Se dichiara HTML o XHTML, il client legge il corpo rispettando `max_response_bytes`. Se supera il limite, prevale `ResponseTooLarge`. A lettura conclusa la firma è disponibile anche se il server ha inviato `%P` e `DF-1.7` in due blocchi distinti.
+3. `sniff_binary` esamina al massimo i primi **1 445 byte** del corpo già in memoria. Per confrontare le firme salta l’eventuale marcatore UTF-8 iniziale (`EF BB BF`, detto BOM) e gli spazi ASCII iniziali. Lascia i byte originali intatti. Una corrispondenza produce `ContentTypeMismatch` con il tipo dichiarato e quello ipotizzato.
+4. Se il controllo passa, `fetch_url` restituisce `FetchResult`. `sanitise_url` passa i byte a `sanitise`, che controlla UTF-8 e applica le regole esistenti. Se una regola impone `reject`, la CLI salva **solo il JSON** con `status` uguale a `rejected` e continua con il prossimo input.
+
+La tabella riporta i byte in esadecimale. Nel codice Rust `b"PK\x03\x04"` indica i due caratteri ASCII `P` e `K` seguiti dai byte `03` e `04`.
+
+| Byte iniziali | Significato | Tipo segnalato |
+|---|---|---|
+| `25 50 44 46 2D` | `%PDF-` seguito normalmente dalla versione | `application/pdf` |
+| `89 50 4E 47 0D 0A 1A 0A` | Firma completa PNG, comprese le lettere `PNG` | `image/png` |
+| `FF D8 FF` | Inizio JPEG e primo byte del marcatore seguente | `image/jpeg` |
+| `47 49 46 38 37 61` o `47 49 46 38 39 61` | `GIF87a` o `GIF89a` | `image/gif` |
+| `50 4B 03 04` | `PK` e intestazione di una voce ZIP | `application/zip` |
+| `50 4B 05 06` | Fine archivio a inizio file, tipica di uno ZIP vuoto | `application/zip` |
+| `50 4B 07 08` | Possibile inizio di uno ZIP multivolume | `application/zip` |
+| `4D 5A` | `MZ`, intestazione DOS presente anche negli eseguibili Windows | `application/x-msdownload` |
+
+Se nessuna firma coincide, il client cerca nell’intero campione i byte di controllo `00–08`, `0B`, `0E–1A` e `1C–1F`. Se ne trova uno segnala dati binari generici (`application/octet-stream`). Tabulazioni, ritorni a capo e salti pagina restano ammessi. La dimensione del campione e gli intervalli si basano sullo [standard WHATWG MIME Sniffing](https://mimesniff.spec.whatwg.org/).
+
+**Limiti.** Il controllo riconosce alcuni indizi di dati binari. Un frammento come `<p>Il PDF inizia con %PDF-</p>` passa perché la firma è dentro il testo. Un testo che inizia proprio con `MZ` può invece essere bloccato per errore. Un formato sconosciuto senza byte di controllo nel campione può passare. Il controllo non certifica la validità dell’HTML e non esegue una scansione antivirus.
+
 ### Se il comando si ferma
 
 | Sintomo | Primo controllo |
@@ -291,6 +319,7 @@ Solo `max_redirects` accetta zero. Ad esempio, con `max_requests = 2` il client 
 | Troppi redirect o troppe richieste | Conta anche la prima richiesta. Controlla se il server continua a rinviare alla stessa pagina. |
 | Timeout o risposta troppo grande | Confronta la durata e i byte del documento con `[remote]`. Un download interrotto non passa al motore. |
 | Tipo non ammesso | Verifica che il server restituisca un solo header HTML ammesso. Un errore HTTP, per esempio 503, viene segnalato prima del tipo. |
+| Tipo incompatibile con i byte ricevuti | Confronta il tipo dichiarato con la firma nella tabella. Verifica che l’URL finale punti alla pagina e non al download di un allegato. |
 | Solo JSON | Leggi `status`. Se è `rejected`, consulta `actions` per trovare la regola e il frammento che hanno causato il rifiuto. |
 | File già esistente | Per gli input locali verifica entrambi i nomi di uscita. Per gli URL controlla il suffisso mostrato nel terminale. |
 
@@ -305,6 +334,8 @@ cargo test --workspace --locked
 ```
 
 La suite ordinaria usa socket locali su porte assegnate dal sistema. Il server di prova in [input/remote/tests.rs](src/input/remote/tests.rs) invia risposte HTTP definite nel test. Solo il percorso interno di prova autorizza il socket specifico. L’API pubblica continua a rifiutare il loopback.
+
+Per ripetere solo le cinque prove sul formato esegui `cargo test --locked -p sanitiser-core --lib sniff`. Verificano le firme con un header HTML ingannevole, il PDF diviso fra due blocchi XHTML, i byte di controllo al confine del campione, un frammento HTML con BOM e citazioni e i testi brevi con firme incomplete. Il risultato atteso è `5 passed`. Non servono siti esterni o modifiche alla configurazione.
 
 Due test con `#[ignore]` contattano davvero `https://example.com/`. Servono per verificare il percorso pubblico completo e dipendono da rete, TLS e disponibilità del sito. Per eseguire anche questi test usa il primo comando seguente. Il secondo esegue soltanto le due prove esterne.
 
@@ -325,11 +356,10 @@ cargo test --workspace --locked -- --ignored
 | [API remota](tests/remote.rs) | Nessuna connessione alla destinazione vietata, espansione ordinata della lista con duplicati e prova HTTPS pubblica. |
 | [Output](../sanitiser-cli/src/output.rs) e [CLI](../sanitiser-cli/tests/cli.rs) | File generati, collisioni, messaggi, exit code, rifiuto con prosecuzione del lotto, arresto per errore e lotto misto reale. |
 
-Alla verifica di fase 4 sono passati **93 test ordinari e 2 prove HTTPS**. Dei 64 test della fase 3, 63 sono invariati. Il vecchio `recognizes_urls_and_url_lists_without_downloading` richiedeva che il download fosse indisponibile. È stato sostituito da `rejects_blocked_urls_directly_and_from_lists`. I casi positivi sono coperti dalla prova pubblica della libreria e dal lotto misto della CLI.
+Alla verifica di fase 4 sono passati **98 test ordinari e 2 prove HTTPS**. Dei 64 test della fase 3, 63 sono invariati. Il vecchio `recognizes_urls_and_url_lists_without_downloading` richiedeva che il download fosse indisponibile. È stato sostituito da `rejects_blocked_urls_directly_and_from_lists`. I casi positivi sono coperti dalla prova pubblica della libreria e dal lotto misto della CLI.
 
 ## Lavoro rimanente
 
-1. **Verifica MIME.** Confrontare i byte con il formato dichiarato e aggiungere casi in cui un PDF o un’immagine sono serviti come HTML. I test sugli header non coprono questo requisito.
-2. **Fase 5.** Raccogliere le risorse autorizzate, risolvere i percorsi rispetto alla base corretta, evitare duplicati e cicli e condividere i limiti di profondità, byte e richieste fra le sottorisorse.
-3. **Fase 6.** Definire ed eseguire il lavoro concorrente e aggregare i risultati. La presenza di Tokio oggi consente l’I/O asincrono, ma il ciclo della CLI resta sequenziale.
-4. **Fasi 7–9.** Completare le opzioni della CLI, predisporre un corpus con risultati attesi e misurare correttezza, latenza, memoria e scalabilità come richiesto dalla consegna.
+1. **Fase 5.** Raccogliere le risorse autorizzate, risolvere i percorsi rispetto alla base corretta, evitare duplicati e cicli e condividere i limiti di profondità, byte e richieste fra le sottorisorse.
+2. **Fase 6.** Definire ed eseguire il lavoro concorrente e aggregare i risultati. La presenza di Tokio oggi consente l’I/O asincrono, ma il ciclo della CLI resta sequenziale.
+3. **Fasi 7–9.** Completare le opzioni della CLI, predisporre un corpus con risultati attesi e misurare correttezza, latenza, memoria e scalabilità come richiesto dalla consegna.
