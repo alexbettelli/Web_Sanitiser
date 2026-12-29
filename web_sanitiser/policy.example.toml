@@ -31,3 +31,14 @@ homograph_action = "warn"
 # Eccezioni a remove_iframes e remove_objects.
 trusted_origins = ["https://video.example"]
 rewrite_to = "about:blank#blocked"
+
+[remote]
+# Limiti applicati a ogni pagina scaricata, inclusi i suoi redirect.
+# Tempi in secondi. Il limite complessivo include la connessione.
+timeout_secs = 10
+connect_timeout_secs = 5
+# Solo max_redirects ammette zero, per non seguire i reindirizzamenti.
+max_redirects = 5
+max_response_bytes = 10000000
+# Conta anche la richiesta iniziale, oltre a quelle per i reindirizzamenti.
+max_requests = 20

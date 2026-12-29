@@ -1,533 +1,365 @@
 # Web Sanitiser — Guida interna
 
-## A che punto è il progetto
+Il programma controlla pagine HTML in UTF-8. Puoi consegnargli un file, un albero di directory, un URL HTTP/HTTPS, una lista di URL o una combinazione di questi input. Per ogni pagina accettata, la CLI salva una copia HTML e un report JSON. Per una pagina rifiutata dalla policy salva solo il report.
 
-Web Sanitiser elabora pagine HTML locali e produce una copia della pagina e un
-report delle modifiche. Chi lo usa può scegliere quali regole applicare tramite
-una **policy**, cioè un insieme di impostazioni che il programma consulta durante
-l'elaborazione. Si può quindi cambiare il comportamento senza ricompilare Rust.
+[Stato](#stato-del-progetto) · [Prova locale](#prova-locale) · [Prova remota](#prova-remota) · [Architettura](#percorso-dei-dati) · [Policy](#configurazione) · [Verifiche](#test-e-verifiche) · [Prossimi passi](#lavoro-rimanente)
 
-### Quali input accetta la CLI?
+## Stato del progetto
 
-Si possono passare più percorsi nello stesso comando. La CLI li elabora in
-sequenza e si ferma al primo errore. I risultati già salvati restano disponibili.
+| Fase | Cosa puoi verificare oggi | Dove iniziare a leggere |
+|---|---|---|
+| 1 · HTML locale | File e directory, parsing, regole HTML, copia e report | [Motore](src/sanitizer/engine.rs) |
+| 2 · Configurazione | Una policy TOML per tutti gli input del comando | [Policy](src/policy/mod.rs) |
+| 3 · Ispezione URL | Il motore controlla gli indirizzi presenti nella pagina e può rimuoverli, riscriverli, mostrare avvisi o rifiutare il documento | [Regole URL](src/sanitizer/urls.rs) |
+| 4 · Download remoto | La CLI scarica la pagina principale, applica lo stesso motore e registra i dati HTTP | [Client](src/input/remote.rs) e [CLI](../sanitiser-cli/src/main.rs) |
+| 5–9 | Restano le risorse incorporate, la concorrenza, il completamento della CLI, il corpus di prova e i benchmark | [Roadmap](../../README.md) |
 
-- **File HTML** (`.html`, `.htm`, `.xhtml`). Il programma legge il contenuto
-  in UTF-8. Se si indica direttamente un file di tipo diverso, la CLI segnala
-  l'errore per evitare che un input esplicito venga ignorato in silenzio.
-- **Directory**. La scansione visita anche le sottocartelle. In un sito è normale
-  trovare CSS, immagini e JavaScript accanto alle pagine, quindi la CLI seleziona
-  solo gli HTML. Esclude anche i nomi che terminano in `.cleaned.html` per evitare
-  di elaborare di nuovo le copie prodotte dal programma.
-- **URL HTTP/HTTPS e liste di URL**. Il programma li riconosce, ma si ferma
-  segnalando che il download e l'elaborazione remota sono ancora da implementare.
+**Fase 4 · Controllo del formato.** Il client verifica il `Content-Type` e cerca nei primi byte della risposta indizi di un formato incompatibile con HTML. Questo controllo (*content sniffing*, pagina 2 della [consegna](../../final_project.pdf)) precede il parsing. Consulta [firme, esempi e limiti](#come-riconosciamo-un-file-binario) per capire quali casi vengono bloccati.
 
-### Come si sceglie la configurazione?
+### Quale percorso mi serve?
 
-Gli esempi si eseguono dalla cartella `web_sanitiser/`. Sostituire `pagina.html`
-con il percorso di un file esistente. I due comandi sono alternativi perché
-scrivono gli stessi file di output.
+- Se hai già l’HTML, parti dalla prova locale. Un link presente nel file viene esaminato senza aprire il sito collegato.
+- Se hai solo un indirizzo, parti dalla prova remota. Il client scarica il documento principale e segue gli eventuali redirect HTTP entro i limiti impostati.
+- Se vuoi scaricare anche immagini, fogli di stile o script che la pagina cita, quel lavoro rientra nella fase 5. Oggi la copia può ancora contenere riferimenti esterni.
 
-**Configurazione predefinita**
+## Prova locale
+
+Apri il terminale in [`web_sanitiser/`](../), dove si trovano `Cargo.toml` e `policy.example.toml`. Per le prove è stata usata la toolchain Rust 1.94.0. I comandi seguenti partono sempre da questa directory.
+
+Crea `pagina.html` in UTF-8 con questa riga.
+
+```html
+<p onclick="saluta()">Ciao</p><a href="javascript:void(0)">Apri</a>
+```
 
 ```powershell
 cargo run -- pagina.html
 ```
 
-Senza `--config`, la CLI chiama `Policy::default()`. I valori sono definiti
-in [policy/mod.rs](src/policy/mod.rs). Non serve preparare alcun file e la presenza di
-`policy.example.toml` nella cartella non cambia il risultato. Il programma rimuove
-iframe, object, attributi evento, meta refresh e tutti gli script. In questo modo chi avvia
-il programma per la prima volta deve autorizzare esplicitamente gli script che
-vuole conservare.
-
-**Configurazione personalizzata**
-
-```powershell
-cargo run -- --config policy.example.toml pagina.html
-```
-
-Dopo `--config` si indica il percorso di un file di testo già scritto in formato
-**TOML**. Si può usare [policy.example.toml](../policy.example.toml) oppure
-preparare un proprio file. La CLI lo legge una sola volta e passa il testo a
-`Policy::from_toml()`. Tutti gli input dello stesso comando, comprese le pagine
-nelle sottocartelle, ricevono così le stesse regole.
-
-La consegna richiede che le regole siano configurabili da file e lascia libera
-la scelta del formato. Abbiamo scelto TOML perché permette di raggruppare le
-opzioni in sezioni, commentarle accanto ai valori ed esprimere direttamente
-booleani e liste. In Rust, `toml` e Serde traducono questi valori nelle strutture
-`HtmlPolicy` e `ScriptPolicy`. La CLI attuale non supporta XML.
-
-Se il file indicato è illeggibile, la sintassi è errata, un valore ha il tipo
-sbagliato o una chiave è sconosciuta, la CLI segnala l'errore prima di creare
-output. Questo evita che un refuso faccia applicare regole diverse da quelle
-richieste senza avvertire l'utente.
-
-### Quali regole si possono configurare?
-
-| Sezione | Chiave | Valore predefinito | Effetto |
-|---|---|---|---|
-| `[html]` | `remove_event_handlers` | `true` | Rimuove gli attributi il cui nome inizia con `on`, come `onclick` e `onerror`, indipendentemente dal codice contenuto. |
-| `[html]` | `remove_iframes` | `true` | Elimina gli iframe, anche con srcdoc o senza src. |
-| `[html]` | `remove_objects` | `true` | Elimina gli object insieme al contenuto alternativo, anche senza data. |
-| `[urls]` | `trusted_origins` | `[]` | Eccezioni alla rimozione di iframe e object per schema, host e porta. |
-| `remove_meta_refresh` | `true` | Rimuove i tag meta che chiedono al browser di ricaricare la pagina o di reindirizzare il visitatore. |
-| `[scripts]` | `allowed_sources` | `[]` | Autorizza script HTML esterni per URL HTTP/HTTPS assoluto. Confronta l'intero URL normalizzato, inclusi percorso e query, senza scaricare il file. |
-| `[scripts]` | `allowed_inline` | `[]` | Autorizza script HTML incorporati solo se il testo nel DOM coincide con una voce della lista, spazi compresi. |
-
-**Le opzioni omesse mantengono il valore predefinito.** Per conservare i meta
-refresh lasciando attive tutte le altre rimozioni basta un file con queste righe.
-
-```toml
-[html]
-remove_meta_refresh = false
-```
-
-Il motore rimuove prima i contenitori selezionati. Se un object contiene un iframe
-e sono attive entrambe le regole, il JSON registra solo `remove-object` con tutto
-il frammento originale. Se si conserva l'object, il motore può ancora rimuovere
-l'iframe e registrare `remove-iframe`. Disattivare una regola permette di conservare
-il relativo elemento senza verificare l'origine.
-Con la rimozione attiva, `trusted_origins = ["https://video.example"]` nella
-sezione `[urls]` conserva gli iframe con `src` e gli object con `data` di quella
-origine. Il percorso può cambiare. URL relativi, mancanti o non validi non
-fanno eccezione. Gli iframe con `srcdoc` vengono rimossi anche se indicano
-un `src` attendibile, perché il browser usa il contenuto incorporato.
-
-Le quattro opzioni HTML sono indipendenti. Impostando `remove_event_handlers = false`
-si possono conservare attributi che eseguono JavaScript anche quando le liste
-degli script sono vuote. Queste liste riguardano solo gli elementi `<script>`.
-
-Il file di esempio incluso nel progetto mostra un altro caso. Autorizza un URL
-esterno e il testo inline `window.appReady = true;`. Su una pagina con questi
-due elementi si può osservare la differenza tra le due modalità.
+**Primo file · `pagina.cleaned.html`**
 
 ```html
-<script>window.appReady = true;</script>
-<script>window.altro = true;</script>
+<html><head></head><body><p>Ciao</p><a>Apri</a></body></html>
 ```
 
-Senza `--config` vengono rimossi entrambi gli script. Con `--config policy.example.toml`
-rimane il primo e il report registra solo la rimozione del secondo.
+Il paragrafo conserva la parola Ciao, ma il clic non chiama più `saluta()`. Il lettore vede ancora Apri. L’elemento `a` ha perso `href` e quindi la sua destinazione. Il parser ha aggiunto i contenitori della pagina. L’originale è rimasto al suo posto.
 
-### Come viene elaborata una pagina?
+**Secondo file · `pagina.json`**
 
-La CLI gestisce i percorsi e i file. Il core riceve i byte della pagina e la
-policy e restituisce l'HTML elaborato insieme alle azioni effettuate. Questa
-separazione permette di riutilizzare la libreria anche in un programma che ha
-già il contenuto HTML in memoria.
-
-1. Il core verifica la codifica UTF-8 e usa il parser HTML per costruire il
-   **DOM**, la rappresentazione ad albero della pagina. Lavorare sul DOM permette
-   di distinguere gli elementi, i loro attributi e il testo visibile.
-2. Dopo iframe e object, il motore applica nell'ordine le regole sugli attributi evento, sugli script
-   e sui meta refresh. Per esempio, da `<button onclick="saluta()">Ciao</button>`
-   può rimuovere il solo attributo e conservare il pulsante con il testo.
-3. Il core registra le modifiche e riconverte l'albero in HTML. Il parser può
-   normalizzare la struttura della pagina, quindi la formattazione può cambiare
-   anche quando nessuna regola ha rimosso contenuti.
-
-### Dove finiscono i risultati?
-
-Per ogni `pagina.html` la CLI salva due file **accanto all'originale**.
-Questo mantiene i risultati nella rispettiva sottocartella anche quando il sito
-contiene più pagine con lo stesso nome.
-
-- `pagina.cleaned.html` contiene la pagina elaborata. L'originale resta invariato
-  e si può confrontare con il risultato.
-- `pagina.json` riporta il percorso di input, lo stato e le azioni. Per ogni
-  modifica indica la regola, la posizione nel DOM, il frammento originale e la
-  sostituzione. Lo stato `clean` indica zero modifiche con la policy scelta.
-  Lo stato `sanitized` indica che almeno una regola è intervenuta.
-
-Se uno dei due output esiste già, la CLI si ferma senza sovrascriverlo.
-Per confrontare due configurazioni sullo stesso documento, usare due copie
-dell'originale con nomi diversi.
-
-## Struttura attuale del progetto
-
-L'albero parte dalla cartella `Web_Sanitiser/`. Rappresenta i file presenti
-oggi; `.git/` e `target/` sono esclusi perché contengono rispettivamente la
-cronologia Git e gli artefatti di compilazione.
-
-```text
-Web_Sanitiser/
-├── README.md
-├── final_project.pdf
-└── web_sanitiser/
-    ├── .gitignore
-    ├── Cargo.toml
-    ├── Cargo.lock
-    ├── policy.example.toml
-    ├── sanitiser-core/
-    │   ├── Cargo.toml
-    │   ├── Cargo.lock
-    │   ├── readme interno.md
-    │   ├── src/
-    │   │   ├── lib.rs
-    │   │   ├── policy/
-    │   │   │   ├── mod.rs
-    │   │   │   ├── html.rs
-    │   │   │   ├── scripts.rs
-    │   │   │   ├── urls.rs
-    │   │   │   └── tests.rs
-    │   │   ├── error.rs
-    │   │   ├── report.rs
-    │   │   ├── input/
-    │   │   │   ├── mod.rs
-    │   │   │   ├── source.rs
-    │   │   │   ├── local.rs
-    │   │   │   └── remote.rs
-    │   │   ├── parser/
-    │   │   │   ├── mod.rs
-    │   │   │   └── html.rs
-    │   │   └── sanitizer/
-    │   │       ├── mod.rs
-    │   │       ├── engine.rs
-    │   │       └── html.rs
-    │   └── tests/
-    │       └── pipeline.rs
-    └── sanitiser-cli/
-        ├── Cargo.toml
-        ├── Cargo.lock
-        ├── src/
-        │   ├── main.rs
-        │   ├── cli.rs
-        │   └── output.rs
-        └── tests/
-            └── cli.rs
+```json
+{
+  "actions": [
+    {
+      "location": "/html[1]/body[1]/p[1]/@onclick",
+      "original_fragment": "onclick=\"saluta()\"",
+      "replacement": "",
+      "rule": "remove-event-handler"
+    },
+    {
+      "location": "/html[1]/body[1]/a[1]/@href",
+      "original_fragment": "href=\"javascript:void(0)\"",
+      "replacement": "",
+      "rule": "remove-url-scheme"
+    }
+  ],
+  "input": "pagina.html",
+  "status": "sanitized"
+}
 ```
 
-Le sezioni seguenti seguono le cartelle di questo albero. I percorsi del core
-sono relativi alla cartella che contiene questo documento; quelli della CLI
-partono da `../sanitiser-cli/`.
+Le due azioni corrispondono alle due modifiche. `location` indica il punto nell’albero HTML (DOM), `rule` la regola e `original_fragment` il frammento di partenza. Qui `replacement` è vuoto. Quando il motore elimina un URL da un elenco, questo campo può invece contenere le alternative conservate. Il report può includere testo rimosso e indirizzi sensibili.
 
-Per leggere i tipi nelle tabelle:
+**Per ripetere la prova** sposta entrambi i risultati o cambia il nome del file di partenza. Se uno dei nomi è occupato, la CLI si ferma. Anche `pagina.htm` e `pagina.html` nella stessa cartella produrrebbero gli stessi nomi.
 
-- `&[u8]` indica i byte del contenuto, non il percorso del file.
-- `&Path` indica un percorso; `PathBuf` è un percorso posseduto e restituibile.
-- `Html` è il DOM; `&mut Html` permette di modificare direttamente il DOM ricevuto.
-- `Result<T, E>` restituisce `Ok(T)` oppure `Err(E)`. `InputResult<T>`
-  equivale a `Result<T, InputError>`.
-- `Option<T>` restituisce `Some(T)` oppure `None`; `Vec<T>` è un vettore di valori.
-- Le funzioni indicate come **private** servono alle altre funzioni del modulo;
-  non sono punti di ingresso per i programmi che usano la libreria.
-
-## File di configurazione e documentazione
-
-Questi file non definiscono funzioni Rust.
-
-| File nell'albero | Contenuto e ruolo |
-|---|---|
-| `README.md` esterno | Obiettivi, requisiti, architettura proposta e fasi del progetto. |
-| `final_project.pdf` | Documento della consegna del progetto. |
-| `web_sanitiser/.gitignore` | File e cartelle esclusi dal versionamento, fra cui gli artefatti di compilazione. |
-| `web_sanitiser/Cargo.toml` | Definisce il workspace, le due crate e le versioni condivise delle dipendenze. |
-| `web_sanitiser/Cargo.lock` | Fissa le versioni delle dipendenze usate dai comandi eseguiti nel workspace. |
-| `sanitiser-core/Cargo.toml` | Configura la libreria `sanitiser-core` e le sue dipendenze. |
-| `sanitiser-cli/Cargo.toml` | Configura il programma `web-sanitizer` e la dipendenza dal core. |
-| I due `Cargo.lock` nelle cartelle delle crate | Lockfile presenti nelle singole cartelle; per i comandi del workspace viene usato quello in `web_sanitiser/`. |
-| `web_sanitiser/policy.example.toml` | Esempio di regole HTML e allow-list degli script. Si carica con `--config policy.example.toml`. |
-| `sanitiser-core/readme interno.md` | Questo documento: stato attuale e mappa dei file e delle funzioni. |
-
-## Libreria: `sanitiser-core/src/`
-
-### [lib.rs](src/lib.rs)
-
-Espone i moduli pubblici e il punto di ingresso della libreria.
-Rende disponibili anche `SanitiseError` e `SanitiseReport` alla radice della crate.
-
-| Funzione | Parametri ricevuti | Cosa fa | Restituisce |
-|---|---|---|---|
-| `sanitise` | `input: &[u8]`, `policy: &Policy` | Passa HTML e policy al motore interno. Il chiamante si occupa di leggere e salvare i file. | `Result<(Vec<u8>, SanitiseReport), SanitiseError>`: byte HTML elaborati e report, oppure un errore. |
-
-### [policy/mod.rs](src/policy/mod.rs)
-
-`Policy` riunisce [HtmlPolicy](src/policy/html.rs), [ScriptPolicy](src/policy/scripts.rs) e [UrlPolicy](src/policy/urls.rs). Il modulo `policy` è disponibile anche come `config` per mantenere validi gli import esistenti. Nella sezione `[html]`, le quattro regole valgono tutte `true` per impostazione predefinita. Con `false` si disattiva solo la rimozione corrispondente e il report omette quella azione.
-`ScriptPolicy` contiene due `Vec<String>`: gli URL esterni autorizzati e i
-contenuti inline autorizzati. Il valore predefinito ha entrambe le liste vuote.
-
-| Funzione | Parametri ricevuti | Cosa fa | Restituisce |
-|---|---|---|---|
-| `Policy::from_toml` | `input: &str`, testo TOML già letto | Deserializza il testo nella policy; rifiuta sintassi, tipi e campi sconosciuti non validi. Non apre file. | `Result<Policy, toml::de::Error>`. |
-| `ScriptPolicy::allows_source` | `&self`, `source: &str` | Verifica un URL di script rispetto alla lista degli URL completi normalizzati, inclusi percorso e query. Non scarica lo script. | `bool`: URL autorizzato oppure no. |
-| `ScriptPolicy::allows_inline` | `&self`, `content: &str` | Confronta il contenuto con le voci inline esatte; anche gli spazi contano. | `bool`. |
-| `parse_http_url` — interna alla crate | `value: &str` | Interpreta URL con forma esplicita `://` e accetta soltanto HTTP/HTTPS senza credenziali. | `Option<Url>`: URL accettato oppure `None`. |
-
-`Policy::default()` e `ScriptPolicy::default()` sono generati da `derive(Default)`:
-non sono funzioni scritte manualmente. Senza autorizzazioni la regola sugli
-script rimuove tutti gli script.
-
-### [error.rs](src/error.rs)
-
-Non contiene funzioni scritte manualmente. Definisce i tipi degli errori:
-
-| Tipo | Ruolo |
-|---|---|
-| `SanitiseError` | Errore pubblico del core: può contenere un `InputError` oppure `InvalidUtf8`. |
-| `InputError` | Errori di percorso, lettura, scansione delle directory e interpretazione degli input. Contiene anche varianti previste per il fetching remoto, che oggi non è implementato. |
-| `InputResult<T>` | Alias di `Result<T, InputError>`, usato dalle funzioni del modulo di input. |
-
-Le conversioni e i messaggi degli errori sono generati dagli attributi di `thiserror`.
-
-### [report.rs](src/report.rs)
-
-Non contiene funzioni scritte manualmente. Definisce il risultato delle regole:
-
-| Struttura | Campi e significato |
-|---|---|
-| `SanitiseReport` | `actions: Vec<SanitiseAction>`, elenco delle modifiche. `SanitiseReport::default()`, generato da `derive`, crea un elenco vuoto. |
-| `SanitiseAction` | `rule: String`, regola applicata; `location: String`, posizione nel DOM; `original_fragment: String`, frammento prima della modifica; `replacement: String`, sostituzione. |
-
-Entrambe sono serializzabili tramite `serde`. Nelle rimozioni attuali
-`replacement` è una stringa vuota. I campi JSON `input` e `status` vengono
-aggiunti dalla CLI durante il salvataggio, non fanno parte di `SanitiseReport`.
-
-## Input: `sanitiser-core/src/input/`
-
-### [mod.rs](src/input/mod.rs)
-
-Non definisce funzioni. Collega i moduli `local`, `source` e `remote` e
-riesporta `Input`, `LocalFile`, `AssetKind` e le funzioni pubbliche di input.
-`remote` resta interno al modulo.
-
-### [source.rs](src/input/source.rs)
-
-Definisce `Input` con le varianti `File(PathBuf)`, `Directory(PathBuf)`
-e `Url(Url)`. Questo file riconosce gli input; non esegue la sanitizzazione.
-
-| Funzione | Parametri ricevuti | Cosa fa | Restituisce |
-|---|---|---|---|
-| `Input::display_name` | `&self`, un input già riconosciuto | Produce una rappresentazione leggibile del percorso o dell'URL. | `String`. |
-| `resolve_args` | Un iteratore di argomenti convertibili in `&str`, ad esempio `&Vec<String>` | Classifica ogni argomento, espande le liste di URL e concatena gli input. Rifiuta un risultato vuoto. | `InputResult<Vec<Input>>`. |
-| `classify_arg` — privata | `raw: &str`, un argomento | Riconosce un URL HTTP/HTTPS diretto oppure un percorso; distingue file, directory e liste di URL. | `InputResult<Vec<Input>>`, perché un argomento può produrre più URL. |
-| `try_parse_url_list` — privata | `path: &Path` | Apre il file e passa un lettore bufferizzato a `parse_url_list`. Aggiunge il percorso agli errori di lettura. | `InputResult<Option<Vec<Url>>>`. |
-| `parse_url_list` — privata | `reader: impl BufRead`, una sorgente leggibile per righe | Ignora righe vuote e commenti, valida gli URL e si ferma alla prima riga incompatibile. Il contenuto non UTF-8 ricade su file normale. | `io::Result<Option<Vec<Url>>>`. `Some` indica una lista non vuota; `None` indica un file normale. |
-| `is_supported_scheme` — privata | `url: &Url` | Controlla che lo schema sia `http` o `https`. | `bool`. |
-
-Il riconoscimento delle liste dipende dal contenuto, indipendentemente
-dall'estensione. La lettura per righe evita normalmente di leggere tutto un
-HTML durante la classificazione; un HTML minificato su una sola riga viene
-ancora letto integralmente e poi riletto per l'elaborazione.
-
-### [local.rs](src/input/local.rs)
-
-Definisce `AssetKind` (`Html`, `Css`, `JavaScript`, `Image`, `Other`) e
-`LocalFile`, che contiene `absolute_path`, `relative_path` e `kind`.
-Il campo `absolute_path` conserva il percorso effettivo usato per l'accesso:
-non viene necessariamente convertito in un percorso assoluto.
-
-| Funzione | Parametri ricevuti | Cosa fa | Restituisce |
-|---|---|---|---|
-| `AssetKind::from_path` | `path: &Path` | Deduce il tipo dall'estensione, ignorando il caso; non verifica il contenuto o il MIME. | `AssetKind`. |
-| `read_file` | `path: &Path` | Legge i byte grezzi di un file, senza parsing e senza limiti di dimensione. | `InputResult<Vec<u8>>`. |
-| `single_file` | `path: &Path` | Verifica che il percorso sia un file e prepara percorso, nome relativo e tipo. | `InputResult<LocalFile>`. |
-| `walk_directory` | `root: &Path` | Scansiona ricorsivamente la directory, ignora elementi nascosti e non segue i symlink; ordina i risultati per percorso relativo. | `InputResult<Vec<LocalFile>>`. |
-
-### [remote.rs](src/input/remote.rs)
-
-Contiene soltanto un commento sulle responsabilità future del fetching.
-Non ci sono funzioni implementate: timeout, redirect, download e relativi
-limiti non sono operativi.
-
-## Parser: `sanitiser-core/src/parser/`
-
-### [mod.rs](src/parser/mod.rs)
-
-Non definisce funzioni. Espone il modulo `html`.
-
-### [html.rs](src/parser/html.rs)
-
-| Funzione | Parametri ricevuti | Cosa fa | Restituisce |
-|---|---|---|---|
-| `parse_html` | `input: &[u8]`, contenuto HTML come byte | Verifica UTF-8 e usa il parser HTML5 di `scraper` per costruire il DOM. Può recuperare errori strutturali dell'HTML. Non applica regole. | `Result<Html, Utf8Error>`. |
-| `serialize_html` | `document: &Html` | Converte il DOM corrente in HTML UTF-8. Può cambiare la formattazione rispetto all'input. | `Vec<u8>`, i byte HTML risultanti. |
-
-## Motore e regole: `sanitiser-core/src/sanitizer/`
-
-### [mod.rs](src/sanitizer/mod.rs)
-
-Non definisce funzioni. Espone `html`; rende `engine` accessibile soltanto
-all'interno della crate.
-
-### [engine.rs](src/sanitizer/engine.rs)
-
-| Funzione | Parametri ricevuti | Cosa fa | Restituisce |
-|---|---|---|---|
-| `sanitise` — interna alla crate | `input: &[u8]`, `policy: &Policy` | Costruisce il DOM, applica le regole per iframe e object, rimuove gli event handler, applica la policy degli script, rimuove i meta refresh, raccoglie le azioni e serializza il DOM. | `Result<(Vec<u8>, SanitiseReport), SanitiseError>`. |
-
-È l'implementazione a cui delega la funzione pubblica omonima in `lib.rs`.
-Un input non UTF-8 produce `SanitiseError::InvalidUtf8`; il motore non accede
-al filesystem e non effettua richieste di rete.
-
-### [html.rs](src/sanitizer/html.rs)
-
-Le tre regole modificano direttamente il DOM ricevuto. Restituiscono le
-azioni effettuate, non un nuovo documento.
-
-| Funzione | Parametri ricevuti | Cosa fa | Restituisce |
-|---|---|---|---|
-| `remove_event_handlers` | `document: &mut Html` | Elimina gli attributi con prefisso `on`, ignorando il caso, e registra una modifica per ciascuno. | `Vec<SanitiseAction>`. |
-| `remove_disallowed_scripts` | `document: &mut Html`, `policy: &ScriptPolicy` | Rimuove gli script non autorizzati e il loro contenuto. Verifica gli esterni tramite `src` e gli inline tramite il testo; rimuove gli script non HTML, come SVG. | `Vec<SanitiseAction>`. |
-| `remove_embedded_elements` | `document: &mut Html`, `policy: &Policy` | Scollega i sottoalberi iframe e object selezionati dalla policy. | `Vec<SanitiseAction>`. |
-| `remove_meta_refresh` | `document: &mut Html` | Rimuove tutti i meta refresh HTML, sia di ricaricamento sia di reindirizzamento, senza interpretare il ritardo o l'URL. | `Vec<SanitiseAction>`. |
-| `is_meta_refresh` — privata | `element: ElementRef` | Riconosce un meta HTML con `http-equiv` uguale a `refresh`, ignorando caso e spazi ASCII esterni. | `bool`. |
-| `is_script` — privata | `element: ElementRef` | Riconosce il nome locale `script`, anche in namespace diversi da HTML. | `bool`. |
-| `is_allowed_script` — privata | `element: ElementRef`, `policy: &ScriptPolicy` | Verifica namespace HTML e autorizzazione tramite `allows_source` oppure `allows_inline`. | `bool`. |
-| `is_event_handler` — privata | `name: &str` | Controlla se il nome di un attributo inizia con `on`, ignorando il caso. | `bool`. |
-| `element_location` — privata | `element: ElementRef` | Costruisce il percorso del nodo con indici tra fratelli dello stesso tipo, per esempio `/html[1]/body[1]/button[2]`. | `String`. |
-
-Nessuna di queste funzioni scarica o esegue JavaScript. I frammenti nel
-report derivano dal DOM e possono differire dalla formattazione del file originale.
-
-## Programma da terminale: `sanitiser-cli/src/`
-
-### [main.rs](../sanitiser-cli/src/main.rs)
-
-| Funzione | Parametri ricevuti | Cosa fa | Restituisce |
-|---|---|---|---|
-| `main` | Nessun parametro Rust esplicito; legge gli argomenti tramite `Args::parse()` | Risolve gli input, carica la policy indicata o usa quella predefinita e, per ogni file HTML, chiama `single_file`, `read_file`, `sanitise` e `save_results`. Mostra le azioni e i percorsi degli output. | `anyhow::Result<()>`: `Ok(())` al termine, oppure un errore contestualizzato. |
-
-I file sono elaborati in sequenza e il primo errore interrompe il batch.
-Per le directory, `walk_directory` raccoglie i percorsi e `process_html`
-elabora ogni HTML selezionato. Gli URL vengono riconosciuti ma non scaricati.
-
-### [cli.rs](../sanitiser-cli/src/cli.rs)
-
-Definisce `Args` con il campo `inputs: Vec<String>`, obbligatorio.
-Non contiene funzioni scritte manualmente.
-
-`Args::parse()` viene generata da `derive(clap::Parser)`: legge gli
-argomenti del processo e restituisce `Args`. Per `--help` mostra la guida;
-se mancano gli input o gli argomenti sono errati termina con un errore
-di utilizzo. `--output` e `--fetch` non sono ancora presenti.
-
-### [output.rs](../sanitiser-cli/src/output.rs)
-
-| Funzione | Parametri ricevuti | Cosa fa | Restituisce |
-|---|---|---|---|
-| `save_results` | `input: &Path`, `html: &[u8]`, `report: &SanitiseReport` | Crea e scrive i due output accanto all'input. Usa il report esistente e aggiunge al JSON il percorso di input e lo stato. | `anyhow::Result<(PathBuf, PathBuf)>`: percorso HTML e percorso JSON, oppure un errore. |
-
-Per `cartella/pagina.html` produce:
-
-- `cartella/pagina.cleaned.html`, con i byte HTML ricevuti;
-- `cartella/pagina.json`, con `input`, `status` e `actions`.
-
-Lo stato è `clean` se le azioni sono vuote, altrimenti `sanitized`.
-`clean` riguarda soltanto le regole implementate: non certifica la sicurezza
-del documento. Il JSON conserva i nomi dei campi di `SanitiseAction`.
-
-I file sono creati con `File::create_new`: gli output esistenti non vengono
-sovrascritti. In caso di errore la funzione tenta di eliminare soltanto gli
-output creati dalla chiamata corrente. I risultati già salvati per file
-precedenti del batch rimangono disponibili.
-
-## Test presenti nei file
-
-Le funzioni contrassegnate con `#[test]` non ricevono parametri: creano i propri
-input e verificano il risultato con asserzioni. I test sotto `src/` sono
-raccolti in moduli `tests`; quelli sotto `tests/` verificano le API pubbliche
-o il programma eseguito come processo.
-
-### Test in [src/policy/tests.rs](src/policy/tests.rs)
-
-Queste funzioni restituiscono `()` e falliscono se un'asserzione non è soddisfatta.
-
-| Funzione di test | Cosa verifica |
-|---|---|
-| `omitted_configuration_denies_all_scripts` | Le liste omesse o vuote non autorizzano script. |
-| `loads_allow_lists_from_toml` | Il TOML viene caricato e le autorizzazioni rispettano normalizzazione e confronto esatto. |
-| `rejects_invalid_configuration` | Sintassi, tipi e campi sconosciuti vengono rifiutati. |
-
-### Test in [src/input/source.rs](src/input/source.rs)
-
-Tutte restituiscono `io::Result<()>`: propagano gli errori I/O e usano
-asserzioni per verificare il comportamento.
-
-| Funzione di test | Cosa verifica |
-|---|---|
-| `recognizes_urls_comments_and_whitespace` | URL validi, commenti, righe vuote, CRLF e spazi Unicode. |
-| `rejects_empty_mixed_and_non_utf8_lists` | I file vuoti, misti, non UTF-8 o con protocolli non supportati non sono liste URL. |
-| `stops_reading_multiline_html_after_the_first_line` | Un HTML grande su più righe non viene letto integralmente per classificarlo. |
-
-### Test in [src/parser/html.rs](src/parser/html.rs)
-
-Queste funzioni restituiscono `()`.
-
-| Funzione di test | Cosa verifica |
-|---|---|
-| `parses_html_with_implicit_closing_tags` | Il parser recupera tag di chiusura mancanti e costruisce il DOM. |
-| `rejects_invalid_utf8` | La codifica UTF-8 non valida produce un errore. |
-| `serializes_utf8_text_and_html_entities` | Testo Unicode ed entità vengono serializzati correttamente. |
-
-### Test in [src/sanitizer/html.rs](src/sanitizer/html.rs)
-
-Queste funzioni restituiscono `()`.
-
-| Funzione di test | Cosa verifica |
-|---|---|
-| `removes_handlers_and_preserves_elements_text_and_other_attributes` | Rimozione degli eventi e conservazione degli altri contenuti. |
-| `reports_attribute_and_distinguishes_repeated_elements` | Frammento dell'attributo e posizioni di elementi ripetuti. |
-| `leaves_clean_document_unchanged` | Un documento già privo di eventi non viene modificato dalla regola. |
-| `removes_handlers_from_svg_elements` | Rimozione degli eventi anche negli elementi SVG. |
-| `removes_all_scripts_by_default_and_reports_original_positions` | La policy predefinita rimuove gli script e ne registra le posizioni. |
-| `keeps_external_script_allowed_by_toml_policy` | Uno script esterno autorizzato rimane nel DOM. |
-| `rejects_external_urls_that_only_resemble_an_allowed_url` | URL simili a quelli autorizzati non ottengono l'autorizzazione. |
-| `rejects_unsupported_sources_even_when_explicitly_listed` | Riferimenti relativi, schemi non ammessi e URL con credenziali vengono rifiutati. |
-| `authorizes_only_exact_inline_content` | L'allow-list inline richiede il contenuto esatto. |
-| `removes_svg_and_template_scripts_with_complete_locations` | Rimozione degli script SVG e degli script nei template con percorsi completi. |
-| `removes_event_handlers_even_from_an_authorized_script` | Un'autorizzazione dello script non conserva i suoi event handler. |
-| `removes_reload_and_redirect_meta_tags_and_reports_original_positions` | Rimozione dei meta refresh di ricaricamento e redirect con relative azioni. |
-| `recognizes_refresh_with_mixed_case_ascii_whitespace_and_html_entities` | Riconoscimento di refresh con differenze di caso, spazi o entità HTML. |
-| `removes_refresh_even_with_missing_or_invalid_content` | Rimozione dei meta refresh anche senza un valore `content` valido. |
-| `preserves_other_meta_tags_and_refresh_text_outside_meta_directives` | Conservazione degli altri meta e del testo che non è una direttiva refresh. |
-| `removes_refresh_inside_template_and_reports_its_location` | Rimozione di refresh nei template e registrazione della posizione. |
-
-### [sanitiser-core/tests/pipeline.rs](tests/pipeline.rs)
-
-Le quattro funzioni non ricevono parametri e restituiscono `()`.
-
-| Funzione di test | Cosa verifica |
-|---|---|
-| `sanitises_html_and_reports_each_applied_rule` | Il motore pubblico combina le tre regole e restituisce HTML e report coerenti. |
-| `respects_script_policy_and_removes_handlers_on_allowed_scripts` | La pipeline rispetta la policy e rimuove gli eventi dagli script autorizzati. |
-| `returns_empty_report_for_clean_html` | Le regole non producono azioni per un input pulito. |
-| `returns_error_for_invalid_utf8` | L'API pubblica restituisce `SanitiseError::InvalidUtf8`. |
-
-### [sanitiser-cli/tests/cli.rs](../sanitiser-cli/tests/cli.rs)
-
-La struttura privata `TestFiles` contiene il percorso `root: PathBuf` di una
-directory temporanea. Questi metodi preparano e puliscono i test:
-
-| Metodo | Parametri ricevuti | Cosa fa | Restituisce |
-|---|---|---|---|
-| `TestFiles::new` | Nessuno | Crea una directory temporanea distinta per il test. | `io::Result<TestFiles>`. |
-| `TestFiles::write` | `&self`, `name: &str`, `content: &[u8]` | Scrive un file di prova nella directory temporanea. | `io::Result<()>`. |
-| `TestFiles::run` | `&self`, `args: &[&str]` | Avvia `web-sanitizer` nella directory del test e cattura l'esito del processo. | `io::Result<Output>`, con codice di uscita, stdout e stderr. |
-| `TestFiles::drop` | `&mut self` | Alla fine del test tenta di rimuovere i file e la directory temporanea. | `()`; è il metodo del trait `Drop`. |
-
-Le seguenti funzioni di test non ricevono parametri e restituiscono
-`Result<(), Box<dyn Error>>`: `Ok(())` indica che il test è terminato;
-gli errori possono essere propagati con `?` e le asserzioni controllano i risultati.
-
-| Funzione di test | Cosa verifica |
-|---|---|
-| `applies_all_rules_and_saves_html_and_json` | HTML ripulito, JSON con tutte le azioni e conservazione dell'originale. |
-| `accepts_clean_html_with_spaces_in_the_path` | Percorsi con spazi, testo Unicode e report `clean` con azioni vuote. |
-| `processes_multiple_html_files_in_argument_order` | Batch sequenziale e salvataggio per estensioni HTML supportate. |
-| `reports_missing_input_path` | Un percorso inesistente produce un errore. |
-| `reports_invalid_utf8_from_the_engine_with_file_context` | L'errore UTF-8 contiene il nome del file e non produce output. |
-| `rejects_non_html_files_including_binary_assets` | CSS e file binari non vengono trattati come HTML. |
-| `processes_nested_html_and_skips_assets_and_outputs` | Verifica gli HTML nelle sottocartelle e l'esclusione degli altri asset e degli output precedenti. |
-| `recognizes_urls_and_url_lists_without_downloading` | URL diretti e liste vengono riconosciuti senza avviare download. |
-| `stops_processing_after_the_first_error` | Il batch si ferma al primo errore e conserva gli output precedenti. |
-| `documents_supported_inputs_in_help_and_requires_an_input` | Guida del comando e obbligatorietà di almeno un input. |
-| `preserves_existing_outputs_and_leaves_no_partial_pair` | Gli output esistenti sono preservati e una collisione non lascia un secondo file parziale. |
-| `saves_beside_the_input_when_called_from_another_directory` | Gli output sono accanto all'input, anche cambiando directory di esecuzione. |
-
-Dalla cartella `web_sanitiser/` si eseguono tutti i test con:
+## Prova remota
 
 ```powershell
-cargo test --workspace --offline --locked
+cargo run -- https://example.com
 ```
+
+L’input è ora un indirizzo. Il programma acquisisce i byte, li passa al motore e scrive i risultati nella **directory di esecuzione**.
+
+- `url-example.com.cleaned.html` contiene la pagina restituita dal motore. Aprila come testo per confrontare gli elementi con le azioni registrate.
+- `url-example.com.json` contiene i campi del caso locale e aggiunge `remote`. L’estratto seguente mostra i valori osservati durante una prova. Il server può cambiare la pagina nel tempo.
+
+```json
+{
+  "input": "https://example.com/",
+  "remote": {
+    "content_type": "text/html; charset=utf-8",
+    "downloaded_bytes": 577,
+    "final_url": "https://example.com/",
+    "status_code": 200
+  },
+  "status": "sanitized"
+}
+```
+
+`input` è l’URL iniziale normalizzato. `final_url` può cambiare dopo i redirect. `downloaded_bytes` misura il corpo ricevuto prima delle modifiche. Il codice HTTP 200 descrive l’esito di rete. Per sapere se la pagina è stata modificata o rifiutata, guarda `status` e `actions`.
+
+La CLI usa solo l’host iniziale per i nomi. Due percorsi sullo stesso host possono quindi avere lo stesso nome di partenza. Se il nome è occupato sceglie `url-example.com-2.cleaned.html` e `url-example.com-2.json`, poi `-3` e così via. Percorso e query dell’URL restano nel report.
+
+### Directory, liste e input misti
+
+| Comando da eseguire | Cosa accade |
+|---|---|
+| `cargo run -- sito` | Visita anche le sottocartelle. Le copie e i report restano accanto a ciascun originale. |
+| `cargo run -- uno.htm due.xhtml` | Elabora i file nell’ordine indicato. Ciascuno ha il proprio report. |
+| `cargo run -- urls.txt` | Espande la lista mantenendo ordine e duplicati. Ogni voce richiede un download. |
+| `cargo run -- pagina.html urls.txt https://example.com` | Elabora il file, poi le voci della lista e infine l’URL diretto. Usa un originale locale senza output preesistenti. |
+| `cargo run -- --config policy.example.toml https://example.com` | Legge la configurazione una sola volta e la passa al core. |
+
+Esempio di `urls.txt` in UTF-8.
+
+```text
+# Pagine da controllare
+https://example.com/
+
+https://example.org/
+```
+
+Le righe vuote e quelle che iniziano con `#` dopo la rimozione degli spazi sono ignorate. Serve almeno una voce valida. Una riga utile non valida fa trattare l’intero documento come file ordinario. Un normale `.txt` fallisce quindi il controllo sull’estensione HTML.
+
+La scansione delle directory seleziona `.html`, `.htm` e `.xhtml`, salta i nomi nascosti con punto iniziale e le copie `.cleaned.html` e non segue i collegamenti simbolici incontrati. Non espande automaticamente i `.txt` trovati durante la scansione. Un file di tipo diverso indicato esplicitamente produce errore.
+
+### Come interpretare lo stato e il codice di uscita
+
+| Evento | Risultato per la pagina | Cosa succede dopo |
+|---|---|---|
+| `clean` | HTML e JSON con `actions` vuoto. La serializzazione può comunque cambiare la formattazione. | Prosegue. |
+| `sanitized` | HTML e JSON con le azioni eseguite. | Prosegue. |
+| `rejected` | Solo JSON con le azioni `reject-url-*` e, se presente, `remote`. | Prosegue e termina con codice 1 se c’è almeno un rifiuto. |
+| Errore operativo | Per esempio file illeggibile, timeout, destinazione bloccata o risposta 404. La CLI segnala l’errore su stderr. | Interrompe l’elaborazione con codice 1. I risultati precedenti restano sul disco. |
+
+Una normale esecuzione senza rifiuti restituisce 0. Un errore di sintassi della riga di comando è gestito da Clap. In PowerShell controlla `$LASTEXITCODE` subito dopo il comando. Un argomento inesistente o un TOML non valido possono fermare il programma durante la preparazione, prima del primo risultato.
+
+## Percorso dei dati
+
+```text
+CLI  Args::parse → resolve_args → Policy::from_toml oppure Policy::default
+                       │
+          ┌────────────┴────────────────────┐
+          │                                 │
+       File / directory               URL diretto o da lista
+          │                                 │
+       process_html                   sanitise_url
+          │                                 │
+       read_file                      fetch_url → FetchResult
+          │                                 │
+          │                           sanitise_fetched
+          └─────────────┬───────────────────┘
+                        ▼
+             sanitise(byte HTML, policy)
+                        │
+            parser → DOM → regole → report
+                        │
+               HTML e SanitiseReport
+                        │
+          aggiunta di remote se c’è un download
+                        │
+CLI          save_and_print → save_results
+```
+
+Il punto di incontro è [`sanitise()`](src/lib.rs). A parità di byte e policy, una pagina scaricata e la sua copia locale attraversano lo stesso motore. I controlli sul download avvengono prima della costruzione del DOM. I metadati remoti vengono aggiunti dopo la sanitizzazione, anche se la policy ha rifiutato la pagina.
+
+### Usare il core da Rust
+
+Le due funzioni restituiscono `Result<(Vec<u8>, SanitiseReport), SanitiseError>`. Il chiamante decide dove salvare i byte. Un rifiuto della policy produce `Ok` con byte vuoti e azioni di rifiuto. Un errore di rete o di codifica produce `Err`.
+
+```rust
+use sanitiser_core::{policy::Policy, sanitise, sanitise_url, SanitiseError};
+use url::Url;
+
+// Il chiamante esegue questa funzione in un runtime Tokio.
+async fn esempio(url: &Url) -> Result<(), SanitiseError> {
+    let policy = Policy::default();
+    let (locale, _) = sanitise(b"<p>Ciao</p>", &policy)?;
+    let (remoto, report) = sanitise_url(url, &policy).await?;
+
+    if report.actions.iter().any(|a| a.rule.starts_with("reject-")) {
+        println!("Pagina rifiutata");
+    } else {
+        println!("Byte in uscita, locale {} e remoto {}", locale.len(), remoto.len());
+    }
+    Ok(())
+}
+```
+
+### Mappa dei moduli
+
+| File | Chi lo usa e cosa fa |
+|---|---|
+| [CLI · cli.rs](../sanitiser-cli/src/cli.rs) | Clap interpreta gli input, `--config` e `--help`. |
+| [CLI · main.rs](../sanitiser-cli/src/main.rs) | Risolve gli argomenti, legge il TOML, crea un runtime Tokio a singolo thread e chiama il core. Attende un URL alla volta. |
+| [Input · mod.rs](src/input/mod.rs) e [source.rs](src/input/source.rs) | `resolve_args` usa `classify_arg` e `try_parse_url_list` per produrre una lista di `Input::File`, `Directory` o `Url`. `parse_url_list` legge le righe. `display_name` restituisce il percorso o l’indirizzo. |
+| [Input · local.rs](src/input/local.rs) | `single_file` e `walk_directory` classificano i percorsi con `AssetKind::from_path`. `read_file` legge i byte. La CLI seleziona gli HTML. |
+| [Input · remote.rs](src/input/remote.rs) | `fetch_url` riceve URL e `RemotePolicy`. Restituisce `FetchResult` con corpo, URL finale, status HTTP, tipo dichiarato e byte ricevuti. |
+| [API · lib.rs](src/lib.rs) | `sanitise_url` acquisisce il documento. `sanitise_fetched` riusa `sanitise` e sposta i metadati nel report senza duplicare il corpo. |
+| [Policy · mod.rs](src/policy/mod.rs) | Riunisce HTML, script, URL e rete. `Policy::from_toml` interpreta testo già letto. `config` è un alias dello stesso modulo. |
+| [Parser · html.rs](src/parser/html.rs) | `parse_html` verifica UTF-8 e usa `scraper` per costruire il DOM. `serialize_html` lo converte in byte HTML. Anche XHTML passa dal parser HTML. |
+| [Motore · engine.rs](src/sanitizer/engine.rs) | Decide l’ordine delle regole. Riceve byte e policy senza aprire file o connessioni. |
+| [Regole · html.rs](src/sanitizer/html.rs) | Modifica elementi e attributi e calcola le posizioni con `element_location`. |
+| [Regole · urls.rs](src/sanitizer/urls.rs) | `find_rejections` e `sanitise_urls` condividono l’ispezione degli elementi. `check_url` valuta il singolo indirizzo. |
+| [Errori · error.rs](src/error.rs) | `InputError` distingue errori dei percorsi, DNS, HTTP e limiti. `SanitiseError` propaga gli errori di input e UTF-8. |
+| [Report · report.rs](src/report.rs) | `SanitiseReport` contiene le azioni e un eventuale `DownloadInfo`. La serializzazione omette `remote` quando è assente. |
+| [CLI · output.rs](../sanitiser-cli/src/output.rs) | `remote_path` sceglie i nomi, `is_rejected` riconosce le azioni di rifiuto, `save_results` aggiunge `input` e `status` e scrive i file senza sovrascrivere. |
+
+## Configurazione
+
+Il [manifest del workspace](../Cargo.toml) definisce le dipendenze condivise dal [core](Cargo.toml) e dalla [CLI](../sanitiser-cli/Cargo.toml). Il [lockfile del workspace](../Cargo.lock) fissa le versioni. Il [TOML di esempio](../policy.example.toml) si applica solo passando `--config`. Le chiavi omesse mantengono i valori predefiniti. Chiavi sconosciute e tipi errati sono rifiutati.
+
+### Fasi 1 e 2 · Regole HTML e script
+
+In [`HtmlPolicy`](src/policy/html.rs) le quattro opzioni sono indipendenti e attive per impostazione predefinita.
+
+| Chiave in `[html]` | Effetto se attiva |
+|---|---|
+| `remove_iframes` | Elimina gli iframe, salvo le eccezioni ammesse per origine. Un iframe con `srcdoc` non beneficia dell’eccezione. |
+| `remove_objects` | Elimina `object` ed `embed` con le rispettive sottostrutture, salvo origine autorizzata. |
+| `remove_event_handlers` | Rimuove attributi come `onclick` e `onerror`, anche dagli script autorizzati. |
+| `remove_meta_refresh` | Elimina i meta che chiedono al browser di ricaricare la pagina o cambiare destinazione. |
+
+In [`ScriptPolicy`](src/policy/scripts.rs) entrambe le liste sono inizialmente vuote. Il motore elimina tutti gli script. `allowed_sources` confronta l’URL HTTP/HTTPS assoluto normalizzato, inclusi percorso e query. `allowed_inline` richiede una corrispondenza esatta del testo, inclusi gli spazi. Gli script SVG non sono autorizzabili con queste liste.
+
+```toml
+[scripts]
+allowed_inline = ["window.appReady = true;"]
+```
+
+Questa configurazione può conservare `<script>window.appReady = true;</script>`. Un secondo script con `window.altro = true;` viene eliminato. Il core non esegue il codice e non analizza il file JS esterno autorizzato.
+
+### Fase 3 · URL dentro la pagina
+
+Il motore segue quest’ordine.
+
+1. Costruisce il DOM e cerca gli URL con azione `reject` **prima di qualsiasi rimozione**. Anche un iframe destinato a scomparire può causare un rifiuto.
+2. Elimina i contenitori selezionati con `remove_embedded_elements`. Se un `object` rimosso contiene un iframe, il report registra il sottoalbero una sola volta.
+3. `remove_srcdoc` elimina sempre l’HTML incorporato negli iframe rimasti. Con `remove_iframes = false` l’iframe può sopravvivere con il suo `src`.
+4. Applica le regole sugli eventi, sugli script e sul meta refresh. Poi controlla gli URL rimasti e serializza il risultato.
+
+Il controllo copre anche `action` dei moduli, `ping`, `srcset`, riferimenti SVG, stili inline e blocchi `<style>`, inclusi `url()` e `@import`. Un indirizzo relativo come `/guida` può restare nel documento. Un riferimento `//host/percorso` ha un host che può essere controllato. La fase 3 non trasforma i riferimenti relativi in copie locali.
+
+| Chiave in [`[urls]`](src/policy/urls.rs) | Valore predefinito e utilizzo |
+|---|---|
+| `allowed_schemes`, `scheme_action` | `http`, `https`, `mailto`. Uno schema vietato come `javascript` o `data` comporta `remove`. |
+| `malware_domains`, `malware_action` | Lista vuota, azione `warn`. Il confronto include i sottodomini. |
+| `tracker_domains`, `tracker_action` | Lista vuota, azione `remove`. Non viene consultato un servizio esterno. |
+| `detect_homographs`, `homograph_action` | `true` e `warn`. Il controllo dei nomi internazionalizzati è euristico. |
+| `trusted_origins` | Lista vuota. Le eccezioni per iframe, object ed embed confrontano schema, host e porta effettiva. |
+| `rewrite_to` | `about:blank#blocked`. Destinazione sostitutiva per `rewrite`. |
+
+**Esempio.** Metti in `regole.toml` le righe seguenti e in `offerta.html` il link `<a href="https://tracker.example/x">Offerta</a>`. Esegui `cargo run -- --config regole.toml offerta.html`.
+
+```toml
+[urls]
+tracker_domains = ["tracker.example"]
+tracker_action = "rewrite"
+```
+
+- Con `rewrite` ottieni `<a href="about:blank#blocked">Offerta</a>`.
+- Con `remove` ottieni `<a>Offerta</a>`.
+- Con `warn` l’elemento viene sostituito da un avviso. Nei CSS il motore interviene sul riferimento senza aggiungere un messaggio visibile.
+- Con `reject` ottieni solo `offerta.json`. Il resto della pagina viene trattenuto.
+
+Quando più regole URL segnalano lo stesso riferimento, prevale `reject`, poi `warn`, `remove` e infine `rewrite`. Il contesto conta. Uno script il cui URL viene bloccato si elimina interamente per evitare che diventi uno script inline.
+
+### Fase 4 · Download della pagina principale
+
+[`RemotePolicy`](src/policy/remote.rs) definisce i limiti **per singolo documento**. `[urls]` regola i riferimenti trovati nel DOM. Per esempio, autorizzare `mailto` nei link non abilita richieste di rete con questo schema. Le liste di domini nel DOM non costituiscono un filtro sull’URL iniziale di download.
+
+| Chiave in `[remote]` | Default | Cosa misura |
+|---|---:|---|
+| `timeout_secs` | 10 | Secondi complessivi, inclusi DNS, connessioni, redirect e lettura del corpo. |
+| `connect_timeout_secs` | 5 | Secondi per stabilire la connessione. Rimane valido il limite complessivo. |
+| `max_redirects` | 5 | Numero massimo di redirect seguiti. Con 0 il primo redirect interrompe il download. |
+| `max_requests` | 20 | Richiesta iniziale più quelle dovute ai redirect. Un valore di 1 consente soltanto la prima richiesta. |
+| `max_response_bytes` | 10 000 000 | Dimensione massima del corpo finale, verificata a ogni blocco ricevuto. |
+
+Solo `max_redirects` accetta zero. Ad esempio, con `max_requests = 2` il client può seguire un solo redirect anche se `max_redirects = 5`. Il limite viene riapplicato da capo per ogni voce di una lista.
+
+**Prima della connessione.** `request` accetta HTTP e HTTPS, esclude credenziali nell’URL e nomi localhost, risolve il nome e controlla tutti gli indirizzi ottenuti con `is_public_ip`. Se anche uno è vietato, la richiesta si ferma. Il client usa gli indirizzi verificati per connettersi, conserva il nome per TLS e disabilita i proxy e i tentativi automatici. Questi controlli limitano le richieste indesiderate verso servizi interni (SSRF).
+
+**Durante i redirect.** `fetch_with` gestisce i codici 301, 302, 303, 307 e 308. Interpreta `Location` rispetto all’URL corrente e verifica di nuovo la destinazione. Il timer complessivo non riparte. Un redirect HTTP avviene prima del parsing. Un meta refresh è un elemento del documento e viene trattato dalle regole HTML.
+
+**Alla risposta finale.** `read_response` richiede una risposta 2xx e un solo `Content-Type` ammesso, `text/html` oppure `application/xhtml+xml`, anche con parametri. Conta i byte effettivamente letti senza affidarsi a `Content-Length`. Il parser richiede comunque UTF-8. Non viene fatta una conversione automatica del charset.
+
+### Come riconosciamo un file binario
+
+Immagina che un URL restituisca `200 OK` e `Content-Type: text/html`. Il corpo inizia con `%PDF-1.7`. Lo stato HTTP indica che il server ha risposto con successo, ma quei primi caratteri corrispondono alla firma di un PDF. La CLI segnala `Content-Type dichiarato text/html incompatibile con i byte ricevuti (application/pdf)`. Per questo URL **non crea né HTML né JSON**. Termina con codice 1, lascia sul disco gli eventuali risultati precedenti e non passa alla voce successiva della lista.
+
+Il controllo è in [`read_response` e `sniff_binary`](src/input/remote.rs). Si applica alla pagina principale remota con qualunque policy, senza nuove opzioni TOML. I file locali seguono il percorso di prima.
+
+1. Se il server dichiara direttamente `application/pdf`, `read_response` restituisce `UnsupportedContentType` già al controllo degli header. Anche un tipo assente o duplicato produce questo errore.
+2. Se dichiara HTML o XHTML, il client legge il corpo rispettando `max_response_bytes`. Se supera il limite, prevale `ResponseTooLarge`. A lettura conclusa la firma è disponibile anche se il server ha inviato `%P` e `DF-1.7` in due blocchi distinti.
+3. `sniff_binary` esamina al massimo i primi **1 445 byte** del corpo già in memoria. Per confrontare le firme salta l’eventuale marcatore UTF-8 iniziale (`EF BB BF`, detto BOM) e gli spazi ASCII iniziali. Lascia i byte originali intatti. Una corrispondenza produce `ContentTypeMismatch` con il tipo dichiarato e quello ipotizzato.
+4. Se il controllo passa, `fetch_url` restituisce `FetchResult`. `sanitise_url` passa i byte a `sanitise`, che controlla UTF-8 e applica le regole esistenti. Se una regola impone `reject`, la CLI salva **solo il JSON** con `status` uguale a `rejected` e continua con il prossimo input.
+
+La tabella riporta i byte in esadecimale. Nel codice Rust `b"PK\x03\x04"` indica i due caratteri ASCII `P` e `K` seguiti dai byte `03` e `04`.
+
+| Byte iniziali | Significato | Tipo segnalato |
+|---|---|---|
+| `25 50 44 46 2D` | `%PDF-` seguito normalmente dalla versione | `application/pdf` |
+| `89 50 4E 47 0D 0A 1A 0A` | Firma completa PNG, comprese le lettere `PNG` | `image/png` |
+| `FF D8 FF` | Inizio JPEG e primo byte del marcatore seguente | `image/jpeg` |
+| `47 49 46 38 37 61` o `47 49 46 38 39 61` | `GIF87a` o `GIF89a` | `image/gif` |
+| `50 4B 03 04` | `PK` e intestazione di una voce ZIP | `application/zip` |
+| `50 4B 05 06` | Fine archivio a inizio file, tipica di uno ZIP vuoto | `application/zip` |
+| `50 4B 07 08` | Possibile inizio di uno ZIP multivolume | `application/zip` |
+| `4D 5A` | `MZ`, intestazione DOS presente anche negli eseguibili Windows | `application/x-msdownload` |
+
+Se nessuna firma coincide, il client cerca nell’intero campione i byte di controllo `00–08`, `0B`, `0E–1A` e `1C–1F`. Se ne trova uno segnala dati binari generici (`application/octet-stream`). Tabulazioni, ritorni a capo e salti pagina restano ammessi. La dimensione del campione e gli intervalli si basano sullo [standard WHATWG MIME Sniffing](https://mimesniff.spec.whatwg.org/).
+
+**Limiti.** Il controllo riconosce alcuni indizi di dati binari. Un frammento come `<p>Il PDF inizia con %PDF-</p>` passa perché la firma è dentro il testo. Un testo che inizia proprio con `MZ` può invece essere bloccato per errore. Un formato sconosciuto senza byte di controllo nel campione può passare. Il controllo non certifica la validità dell’HTML e non esegue una scansione antivirus.
+
+### Se il comando si ferma
+
+| Sintomo | Primo controllo |
+|---|---|
+| Destinazione non consentita | Controlla host, credenziali e destinazioni dei redirect. Anche il server HTTP locale è bloccato dall’API pubblica. |
+| Troppi redirect o troppe richieste | Conta anche la prima richiesta. Controlla se il server continua a rinviare alla stessa pagina. |
+| Timeout o risposta troppo grande | Confronta la durata e i byte del documento con `[remote]`. Un download interrotto non passa al motore. |
+| Tipo non ammesso | Verifica che il server restituisca un solo header HTML ammesso. Un errore HTTP, per esempio 503, viene segnalato prima del tipo. |
+| Tipo incompatibile con i byte ricevuti | Confronta il tipo dichiarato con la firma nella tabella. Verifica che l’URL finale punti alla pagina e non al download di un allegato. |
+| Solo JSON | Leggi `status`. Se è `rejected`, consulta `actions` per trovare la regola e il frammento che hanno causato il rifiuto. |
+| File già esistente | Per gli input locali verifica entrambi i nomi di uscita. Per gli URL controlla il suffisso mostrato nel terminale. |
+
+## Test e verifiche
+
+Dalla radice del repository entra in `web_sanitiser/`. I comandi usano il [lockfile](../Cargo.lock) del workspace. Per il primo avvio Cargo può dover scaricare le dipendenze.
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+La suite ordinaria usa socket locali su porte assegnate dal sistema. Il server di prova in [input/remote/tests.rs](src/input/remote/tests.rs) invia risposte HTTP definite nel test. Solo il percorso interno di prova autorizza il socket specifico. L’API pubblica continua a rifiutare il loopback.
+
+Per ripetere solo le cinque prove sul formato esegui `cargo test --locked -p sanitiser-core --lib sniff`. Verificano le firme con un header HTML ingannevole, il PDF diviso fra due blocchi XHTML, i byte di controllo al confine del campione, un frammento HTML con BOM e citazioni e i testi brevi con firme incomplete. Il risultato atteso è `5 passed`. Non servono siti esterni o modifiche alla configurazione.
+
+Due test con `#[ignore]` contattano davvero `https://example.com/`. Servono per verificare il percorso pubblico completo e dipendono da rete, TLS e disponibilità del sito. Per eseguire anche questi test usa il primo comando seguente. Il secondo esegue soltanto le due prove esterne.
+
+```powershell
+cargo test --workspace --locked -- --include-ignored
+cargo test --workspace --locked -- --ignored
+```
+
+### Dove cercare una regressione
+
+| Suite | Cosa copre |
+|---|---|
+| [Policy](src/policy/tests.rs) | Valori omessi, file di esempio, domini e origini, limiti validi e non validi. |
+| [Input](src/input/source/tests.rs) e [parser](src/parser/html/tests.rs) | Riconoscimento liste, righe miste, UTF-8, DOM e serializzazione. |
+| [HTML](src/sanitizer/html/tests.rs) e [URL](src/sanitizer/urls/tests.rs) | Regole HTML, sorgenti autorizzate, schemi, IDN, CSS, SVG, azioni URL e seconda sanitizzazione. |
+| [Pipeline locale](tests/pipeline.rs) | Interazioni tra regole, `srcdoc`, eccezioni per origine e report. |
+| [Client HTTP](src/input/remote/tests.rs) | Byte e metadati, corpo incompleto, timeout anche dopo l’inizio della risposta, 404/503, redirect, IP, MIME, limiti esatti, lettura a blocchi, rifiuto e confronto con la pipeline locale. |
+| [API remota](tests/remote.rs) | Nessuna connessione alla destinazione vietata, espansione ordinata della lista con duplicati e prova HTTPS pubblica. |
+| [Output](../sanitiser-cli/src/output.rs) e [CLI](../sanitiser-cli/tests/cli.rs) | File generati, collisioni, messaggi, exit code, rifiuto con prosecuzione del lotto, arresto per errore e lotto misto reale. |
+
+Alla verifica di fase 4 sono passati **98 test ordinari e 2 prove HTTPS**. Dei 64 test della fase 3, 63 sono invariati. Il vecchio `recognizes_urls_and_url_lists_without_downloading` richiedeva che il download fosse indisponibile. È stato sostituito da `rejects_blocked_urls_directly_and_from_lists`. I casi positivi sono coperti dalla prova pubblica della libreria e dal lotto misto della CLI.
+
+## Lavoro rimanente
+
+1. **Fase 5.** Raccogliere le risorse autorizzate, risolvere i percorsi rispetto alla base corretta, evitare duplicati e cicli e condividere i limiti di profondità, byte e richieste fra le sottorisorse.
+2. **Fase 6.** Definire ed eseguire il lavoro concorrente e aggregare i risultati. La presenza di Tokio oggi consente l’I/O asincrono, ma il ciclo della CLI resta sequenziale.
+3. **Fasi 7–9.** Completare le opzioni della CLI, predisporre un corpus con risultati attesi e misurare correttezza, latenza, memoria e scalabilità come richiesto dalla consegna.

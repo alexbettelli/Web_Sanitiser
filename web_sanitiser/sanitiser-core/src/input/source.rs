@@ -151,7 +151,7 @@ fn parse_url_list(reader: impl BufRead) -> io::Result<Option<Vec<Url>>> {
     Ok(Some(urls))
 }
 
-fn is_supported_scheme(url: &Url) -> bool {
+pub(super) fn is_supported_scheme(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
 }
 

@@ -18,3 +18,5 @@ anyhow.workspace = true
 clap.workspace = true
 # serde_json produce il report JSON con le modifiche apportate all'HTML.
 serde_json.workspace = true
+# Un solo runtime per i download, elaborati in sequenza.
+tokio.workspace = true

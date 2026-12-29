@@ -1,17 +1,16 @@
-//! Modulo di input: ottiene i contenuti da sanitizzare, che siano
-//! file locali, directory o risorse remote.
+//! Il modulo di input raccoglie i documenti da sanitizzare.
 //!
-//! Layout (rispecchia la struttura del progetto):
+//! - [`source`] classifica gli argomenti e costruisce una lista di [`Input`].
+//! - [`local`] legge i file e visita le directory.
+//! - [`fetch_url`] scarica una pagina HTTP o HTTPS, controlla il tipo dichiarato
+//!   e i primi byte e restituisce corpo e metadati in [`FetchResult`].
 //!
-//! - [`source`]: cos'è un [`Input`](source::Input) e come classificare
-//!   gli argomenti "grezzi" passati alla CLI (o a un chiamante della
-//!   libreria) in una lista di `Input`.
-//! - [`local`]: lettura di file singoli e scansione di alberi di
-//!   directory.
+//! Il parsing e le regole HTML restano nel percorso comune di [`crate::sanitise`].
 
 pub mod local;
 mod remote;
 pub mod source;
 
 pub use local::{read_file, single_file, walk_directory, AssetKind, LocalFile};
+pub use remote::{fetch_url, FetchResult};
 pub use source::{resolve_args, Input};

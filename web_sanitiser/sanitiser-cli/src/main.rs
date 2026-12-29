@@ -2,13 +2,14 @@ mod cli;
 mod output;
 
 // anyhow fornisce le macro per uscire con un errore e Context per spiegarne la causa.
-use anyhow::{bail, ensure, Context};
+use anyhow::{ensure, Context};
 // Il trait Parser di clap rende disponibile Args::parse().
 use clap::Parser;
 // La libreria locale gestisce gli input e applica le regole definite dalla policy.
 use sanitiser_core::config::Policy;
 use sanitiser_core::input::{self, AssetKind, Input};
-use sanitiser_core::sanitise;
+use sanitiser_core::{sanitise, sanitise_url, SanitiseReport};
+use std::path::Path;
 
 use cli::Args;
 
@@ -18,7 +19,7 @@ fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let resolved = input::resolve_args(&args.inputs)?;
 
-    // Leggiamo il TOML una sola volta, prima di elaborare file e directory.
+    // Leggiamo il TOML una sola volta per tutti gli input.
     // La CLI apre il file e il core verifica il contenuto della configurazione.
     let policy = match args.config {
         Some(path) => {
@@ -30,6 +31,13 @@ fn main() -> anyhow::Result<()> {
         }
         None => Policy::default(),
     };
+
+    // Un unico runtime fornisce rete e timer a tutte le richieste della CLI.
+    // block_on attende una pagina alla volta, anche nelle liste miste.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("impossibile avviare Tokio")?;
 
     // Elaboriamo gli input in ordine. Il primo errore interrompe anche il ciclo;
     // un documento rifiutato invece viene contato e si passa al successivo.
@@ -69,10 +77,17 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
             }
-            Input::Url(u) => {
-                // La CLI riconosce l'URL, ma il download non è ancora implementato.
-                println!("[url]       {}", u);
-                bail!("URL riconosciuto ma download ed elaborazione non ancora supportati: {u}");
+            Input::Url(url) => {
+                // Il nome del file segue l'host chiesto dall'utente. Il report
+                // riporta anche l'eventuale destinazione finale dopo i redirect.
+                let host = url.host_str().context("URL senza host")?;
+                let (html, report) = runtime
+                    .block_on(sanitise_url(url, &policy))
+                    .with_context(|| format!("impossibile elaborare la pagina di {host}"))?;
+                // Arriviamo qui solo se download e parsing sono riusciti.
+                // In caso di reject, save_and_print salva comunque il JSON.
+                let path = output::remote_path(Path::new(""), host)?;
+                rejected += usize::from(save_and_print(url.as_str(), &path, &html, &report)?);
             }
         }
     }
@@ -86,7 +101,7 @@ fn main() -> anyhow::Result<()> {
 
 // File singoli e file trovati nelle directory seguono la stessa procedura.
 // Restituisce true se la policy ha rifiutato il documento.
-fn process_html(p: &std::path::Path, policy: &Policy) -> anyhow::Result<bool> {
+fn process_html(p: &Path, policy: &Policy) -> anyhow::Result<bool> {
     // Leggiamo l'intero file in memoria come sequenza di byte.
     let bytes = input::read_file(p)
         .with_context(|| format!("impossibile leggere il file {}", p.display()))?;
@@ -96,17 +111,24 @@ fn process_html(p: &std::path::Path, policy: &Policy) -> anyhow::Result<bool> {
     let (output, report) = sanitise(&bytes, policy)
         .with_context(|| format!("impossibile elaborare il file {}", p.display()))?;
 
-    // Salviamo i due risultati accanto all'originale senza sovrascriverlo.
-    // I percorsi restituiti servono per mostrare dove trovare i file.
-    let (html_path, json_path) = output::save_results(p, &output, &report)?;
+    save_and_print(&p.to_string_lossy(), p, &output, &report)
+}
+
+// L'input identifica la sorgente nel report, il percorso determina i nomi su disco.
+fn save_and_print(
+    input: &str,
+    path: &Path,
+    html: &[u8],
+    report: &SanitiseReport,
+) -> anyhow::Result<bool> {
+    let (html_path, json_path) = output::save_results(input, path, html, report)?;
 
     let Some(html_path) = html_path else {
-        println!("[rifiutato] {}: JSON: {}", p.display(), json_path.display());
+        println!("[rifiutato] {input}: JSON: {}", json_path.display());
         return Ok(true);
     };
     println!(
-        "[elaborato] {}: azioni: {}; HTML: {}; JSON: {}",
-        p.display(),
+        "[elaborato] {input}: azioni: {}; HTML: {}; JSON: {}",
         report.actions.len(),
         html_path.display(),
         json_path.display()
